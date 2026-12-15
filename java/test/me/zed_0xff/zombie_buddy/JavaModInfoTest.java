@@ -1,26 +1,36 @@
 package me.zed_0xff.zombie_buddy;
 
-import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.MockedStatic;
 import static org.mockito.Mockito.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import static me.zed_0xff.zombie_buddy.SteamWorkshop.WorkshopItemID;
-import java.nio.file.Path;
 
 class JavaModInfoTest {
-    private static final String HOME_DIR  = System.getProperty("user.home");
-    private static final String CACHE_DIR = HOME_DIR + File.separator + "Zomboid";
+    @TempDir
+    Path tempDir;
 
+    private String cacheDir;
     private MockedStatic<Utils> utilsMock;
+
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
+        cacheDir = tempDir.toString();
+        // B41 workshop mod layout: <cache>/Workshop/<name>/Contents/mods/<name>/common/mod.info
+        // with workshop.txt at <cache>/Workshop/<name>/workshop.txt.
+        Path wsMod = tempDir.resolve("Workshop/ZBExhume41");
+        Files.createDirectories(wsMod);
+        Files.writeString(wsMod.resolve("workshop.txt"), "id=3718604798\n");
+
         utilsMock = mockStatic(Utils.class, CALLS_REAL_METHODS);
-        utilsMock.when(Utils::getCacheDir).thenReturn(CACHE_DIR);
-        utilsMock.when(Utils::getCachePath).thenReturn(Path.of(CACHE_DIR));
+        utilsMock.when(Utils::getCacheDir).thenReturn(cacheDir);
+        utilsMock.when(Utils::getCachePath).thenReturn(tempDir);
     }
 
     @AfterEach
@@ -32,19 +42,22 @@ class JavaModInfoTest {
     void workshopItemIdFromInfPath_valid() {
         assertEquals(
                 new WorkshopItemID(3718604798L),
-                JavaModInfo.workshopItemIdFromInfPath( Path.of(CACHE_DIR, "Workshop/ZBExhume41/Contents/mods/ZBExhume41/common/mod.info"))
+                JavaModInfo.workshopItemIdFromInfPath(
+                    Path.of(cacheDir, "Workshop/ZBExhume41/Contents/mods/ZBExhume41/common/mod.info"))
                 );
         assertEquals(
                 new WorkshopItemID(2986022978L),
-                JavaModInfo.workshopItemIdFromInfPath( Path.of(HOME_DIR, "/Library/Application Support/Steam/steamapps/workshop/content/108600/2986022978/mods/DoubleDeckerBusInterior"))
+                JavaModInfo.workshopItemIdFromInfPath(
+                    Path.of(System.getProperty("user.home"),
+                        "Library/Application Support/Steam/steamapps/workshop/content/108600/2986022978/mods/DoubleDeckerBusInterior"))
                 );
     }
 
     @Test
     void workshopItemIdFromInfPath_invalid() {
-        assertNull( JavaModInfo.workshopItemIdFromInfPath( Path.of(CACHE_DIR, "Workshop/ZBExhume41/Contents/mods/ZBExhume41/common/foo/mod.info")));
-        assertNull( JavaModInfo.workshopItemIdFromInfPath( Path.of(CACHE_DIR, "Workshop/ZBExhume41/Contents/mods/ZBExhume41/mod.info")));
-        assertNull( JavaModInfo.workshopItemIdFromInfPath( Path.of(CACHE_DIR, "Workshop/ZBExhume41/Contents/mods/ZBExhume41/42.13/media/java/ZBExhume41.jar")));
+        assertNull( JavaModInfo.workshopItemIdFromInfPath( Path.of(cacheDir, "Workshop/ZBExhume41/Contents/mods/ZBExhume41/common/foo/mod.info")));
+        assertNull( JavaModInfo.workshopItemIdFromInfPath( Path.of(cacheDir, "Workshop/ZBExhume41/Contents/mods/ZBExhume41/mod.info")));
+        assertNull( JavaModInfo.workshopItemIdFromInfPath( Path.of(cacheDir, "Workshop/ZBExhume41/Contents/mods/ZBExhume41/42.13/media/java/ZBExhume41.jar")));
         assertNull( JavaModInfo.workshopItemIdFromInfPath( Path.of("/etc/passwd")));
     }
 

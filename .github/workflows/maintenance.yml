@@ -1,0 +1,25 @@
+name: Maintenance
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maintenance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  watch-updates:
+    name: Watch game, Viewpoint, dependencies, and advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Run deterministic update monitor
+        run: python3 scripts/watch-updates.py --out updates.json --summary "$GITHUB_STEP_SUMMARY"

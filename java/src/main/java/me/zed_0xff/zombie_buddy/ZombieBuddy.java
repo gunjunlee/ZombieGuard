@@ -1,6 +1,8 @@
 package me.zed_0xff.zombie_buddy;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -64,12 +66,46 @@ public class ZombieBuddy {
         return tbl;
     }
 
+    /**
+     * Read a Prototype source-location field without linking against a
+     * specific Project Zomboid build. Older builds expose file/filename
+     * directly on Prototype; newer builds wrap them in ChunkOrigin origin.
+     */
+    private static Object closureProtoField(Object prototype, String name) {
+        if (prototype == null) return null;
+        try {
+            Field f = prototype.getClass().getField(name);
+            return f.get(prototype);
+        } catch (ReflectiveOperationException ignored) {
+            // fall through to ChunkOrigin
+        }
+        try {
+            Field originField = prototype.getClass().getField("origin");
+            Object origin = originField.get(prototype);
+            if (origin == null) return null;
+            try {
+                Method m = origin.getClass().getMethod(name);
+                return m.invoke(origin);
+            } catch (ReflectiveOperationException ignored) {
+                Field f = origin.getClass().getDeclaredField(name);
+                f.setAccessible(true);
+                return f.get(origin);
+            }
+        } catch (ReflectiveOperationException ignored) {
+            return null;
+        }
+    }
+
+    private static String asString(Object value) {
+        return value == null ? null : value.toString();
+    }
+
     public static String getClosureFilename(Object obj) {
         if (obj instanceof LuaClosure closure) {
             if (closure == null || closure.prototype == null)
                 return null;
 
-            return closure.prototype.filename;
+            return asString(closureProtoField(closure.prototype, "filename"));
         }
 
         return null;
@@ -81,8 +117,8 @@ public class ZombieBuddy {
                 return null;
 
             var tbl = LuaManager.platform.newTable();
-            tbl.rawset("file",      closure.prototype.file);
-            tbl.rawset("filename",  closure.prototype.filename);
+            tbl.rawset("file",      asString(closureProtoField(closure.prototype, "file")));
+            tbl.rawset("filename",  asString(closureProtoField(closure.prototype, "filename")));
             tbl.rawset("name",      closure.prototype.name);
             tbl.rawset("numParams", Double.valueOf(closure.prototype.numParams));
             tbl.rawset("isVararg",  closure.prototype.isVararg);
@@ -90,7 +126,7 @@ public class ZombieBuddy {
             if (closure.prototype.lines != null && closure.prototype.lines.length > 0) {
                 tbl.rawset("line", Double.valueOf(closure.prototype.lines[0]));
             }
-            String path = closure.prototype.filename;
+            String path = asString(closureProtoField(closure.prototype, "filename"));
             if (!Utils.isBlank(path)) {
                 long lastModified = 0L;
                 try { lastModified = Files.getLastModifiedTime(Path.of(path)).toMillis(); } catch (IOException ignored) {}

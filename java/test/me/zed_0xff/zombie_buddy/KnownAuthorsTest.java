@@ -1,0 +1,51 @@
+package me.zed_0xff.zombie_buddy;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class KnownAuthorsTest {
+
+    @TempDir
+    Path tempDir;
+
+    private String previousConfigDir;
+
+    @BeforeEach
+    void setUp() {
+        previousConfigDir = Agent.arguments.put("config_dir", tempDir.toString());
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (previousConfigDir == null) {
+            Agent.arguments.remove("config_dir");
+        } else {
+            Agent.arguments.put("config_dir", previousConfigDir);
+        }
+    }
+
+    @Test
+    void loadAuthors_withoutCache_usesBundledSnapshotAndDoesNotWrite() {
+        var authors = KnownAuthors.loadAuthors();
+        assertFalse(authors.isEmpty());
+        assertTrue(authors.values().stream().anyMatch(a -> "Zed".equals(a.name)));
+        assertFalse(Files.exists(tempDir.resolve(KnownAuthors.CACHE_FILE_NAME)));
+    }
+
+    @Test
+    void loadAuthors_withInvalidCache_fallsBackToBundledSnapshot() throws Exception {
+        Files.writeString(tempDir.resolve(KnownAuthors.CACHE_FILE_NAME),
+            "{\"updated_at\":\"x\",\"authors\":[{\"id\":1,\"name\":\"A\",\"keys\":[]}],\"signature\":\"00\"}");
+
+        var authors = KnownAuthors.loadAuthors();
+        assertFalse(authors.isEmpty());
+        assertTrue(authors.values().stream().anyMatch(a -> "Zed".equals(a.name)));
+    }
+}

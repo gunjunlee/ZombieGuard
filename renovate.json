@@ -1,0 +1,42 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":dependencyDashboard",
+    ":semanticCommits",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "timezone": "UTC",
+  "schedule": ["before 5am on monday"],
+  "labels": ["dependencies"],
+  "prHourlyLimit": 2,
+  "branchConcurrentLimit": 3,
+  "packageRules": [
+    {
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions",
+      "pinDigests": true,
+      "automerge": false
+    },
+    {
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "minor and patch dependencies"
+    },
+    {
+      "matchDatasources": ["maven", "gradle"],
+      "matchPackageNames": ["net.bytebuddy:byte-buddy", "net.bytebuddy:byte-buddy-agent", "org.ow2.asm:asm-tree"],
+      "groupName": "Java bytecode stack"
+    },
+    {
+      "matchDatasources": ["crates.io"],
+      "matchPackageNames": ["mxc-sdk", "yara-x"],
+      "groupName": "security runtime stack",
+      "automerge": false,
+      "description": "Security runtime updates require T1 security contract checks and code-owner review."
+    }
+  ],
+  "vulnerabilityAlerts": {
+    "labels": ["security", "dependencies"]
+  },
+  "osvVulnerabilityAlerts": true
+}

@@ -1,8 +1,7 @@
-name=ZombieBuddy BETA
+name=ZombieBuddy (isolated preview)
 id=ZombieBuddy
-author=Zed
-url=https://github.com/zed-0xff/ZombieBuddy
-patreon=https://patreon.com/zed_0xff
+author=Zed and contributors
+url=https://github.com/gunjunlee/ZombieBuddy
 poster=icon_beta_256.png
 icon=icon_beta_128.png
 description=Java bytecode manipulation framework for Project Zomboid. Enables runtime patching of game classes and Lua integration for advanced modding.

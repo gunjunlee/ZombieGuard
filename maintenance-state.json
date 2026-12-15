@@ -1,0 +1,12 @@
+{
+  "schema": "szb-maintenance-state/v1",
+  "game_branches": {
+    "pre-release": {
+      "buildid": 27293603
+    },
+    "public": {
+      "buildid": 27379912
+    }
+  },
+  "viewpoint_updated": 1797274661
+}

@@ -9,9 +9,6 @@ import org.bouncycastle.crypto.signers.Ed25519Signer;
 
 import java.io.BufferedReader;
 import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,9 +23,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Verifies {@code .jar.zbs} sidecars signed with Ed25519 (see ZModUnbork Gradle {@code signJarZBS}).
+ * Verifies {@code .jar.zbs} sidecars signed with Ed25519.
  * The sidecar has three lines ({@code signature} is 128 hex chars); {@code SteamID64} must be SteamID64 (17-digit account id).
- * The Ed25519 public key (64 hex) is read from the author's Steam profile page as {@code JavaModZBS:...} (profile summary).
+ * The Ed25519 public key (64 hex) is read from the locally loaded known authors list only; no remote lookup is performed.
  */
 public final class ZBSVerifier {
 
@@ -36,9 +33,6 @@ public final class ZBSVerifier {
     private static final Pattern LINE_STEAM_ID = Pattern.compile("^SteamID64:(\\d{17})$");
     /** Ed25519 Signature: 64 bytes as 128 hex characters. */
     private static final Pattern LINE_SIGNATURE = Pattern.compile("^Signature:([0-9a-fA-F]{128})$");
-    /** Pubkey may appear anywhere in the profile HTML (summary, etc.). */
-    private static final Pattern JAVA_MOD_ZBS_IN_HTML = Pattern.compile("JavaModZBS:([0-9a-fA-F]{64})");
-
     private ZBSVerifier() {}
 
     /** Loader-facing ZBS check result, including policy/UI information. */
@@ -173,19 +167,11 @@ public final class ZBSVerifier {
         List<String> pubHexes = knownJavaModZBSHexes(sid, knownAuthors);
         String keySource = "known authors list";
         if (pubHexes.isEmpty()) {
-            keySource = "Steam profile";
-            try {
-                pubHexes = fetchJavaModZBSHexesFromSteam(sid);
-            } catch (Exception e) {
-                return new VerificationError(sid, e.getMessage(), Collections.emptyList());
-            }
-            if (pubHexes.isEmpty()) {
-                return new VerificationError(
-                    sid,
-                    "Could not find JavaModZBS:<64 hex> on Steam profile — add it to your profile summary.",
-                    pubHexes
-                );
-            }
+            return new VerificationError(
+                sid,
+                "Could not find signing key for SteamID64 in the local known authors list (remote Steam profile lookup disabled).",
+                pubHexes
+            );
         }
         try {
             String canonical = "ZBS:" + sid.value() + ":" + jarSha256Hex.toLowerCase(Locale.ROOT);
@@ -232,38 +218,6 @@ public final class ZBSVerifier {
             if (key != null && !key.trim().isEmpty()) {
                 keys.add(key.trim().toLowerCase(Locale.ROOT));
             }
-        }
-        return new ArrayList<>(keys);
-    }
-
-    private static List<String> fetchJavaModZBSHexesFromSteam(SteamID64 sid) throws IOException {
-        String url = SteamWorkshop.authorProfileUrl(sid);
-        String body = SteamWorkshop.getCachedBody(url, "");
-        if (body == null) {
-            HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .timeout(SteamWorkshop.HTTP_TIMEOUT)
-                .header("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-                .GET()
-                .build();
-            HttpResponse<String> resp;
-            try {
-                resp = SteamWorkshop.http().send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IOException("Interrupted while fetching Steam profile.", e);
-            }
-            int code = resp.statusCode();
-            if (code != 200) {
-                throw new IOException("Could not load Steam profile (HTTP " + code + ").");
-            }
-            body = resp.body();
-            SteamWorkshop.putCachedBody(url, "", body);
-        }
-        LinkedHashSet<String> keys = new LinkedHashSet<>();
-        Matcher m = JAVA_MOD_ZBS_IN_HTML.matcher(body);
-        while (m.find()) {
-            keys.add(m.group(1).toLowerCase(Locale.ROOT));
         }
         return new ArrayList<>(keys);
     }

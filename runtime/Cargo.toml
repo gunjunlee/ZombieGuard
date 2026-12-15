@@ -1,0 +1,32 @@
+[package]
+name = "secure-zombie-buddy"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+description = "OS-enforced sandbox launcher, mod scanner, and security probe for Secure ZombieBuddy"
+
+[[bin]]
+name = "szb-launch"
+path = "src/bin/szb-launch.rs"
+
+[[bin]]
+name = "szb-probe"
+path = "src/bin/szb-probe.rs"
+
+[[bin]]
+name = "szb-scan"
+path = "src/bin/szb-scan.rs"
+
+[dependencies]
+anyhow = "1.0"
+hex = "0.4"
+libc = "0.2"
+mxc-sdk = "=1.2.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+yara-x = "=1.25.0"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+
+tempfile = "3"

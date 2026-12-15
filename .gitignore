@@ -12,3 +12,9 @@
 
 build
 tmp
+
+# Secure ZombieBuddy runtime build output
+target/
+__pycache__/
+/updates.json
+/compat-record.json

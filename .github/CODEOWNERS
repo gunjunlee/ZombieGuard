@@ -1,0 +1,19 @@
+# Default owner
+* @gunjunlee
+
+# Protected security contract and automation trust boundary
+/.github/workflows/ @gunjunlee
+/.github/CODEOWNERS @gunjunlee
+/renovate.json @gunjunlee
+/maintenance-state.json @gunjunlee
+/tests/security/ @gunjunlee
+/runtime/src/probe.rs @gunjunlee
+/runtime/src/sandbox.rs @gunjunlee
+/runtime/src/policy.rs @gunjunlee
+/runtime/tests/ @gunjunlee
+/runtime/rules/ @gunjunlee
+/java/src/main/java/me/zed_0xff/zombie_buddy/SandboxGuard.java @gunjunlee
+/scripts/verify-security-tests.sh @gunjunlee
+/scripts/security-contract-hash.py @gunjunlee
+/scripts/ci-java.sh @gunjunlee
+/scripts/watch-updates.py @gunjunlee

@@ -17,6 +17,7 @@ public class Agent {
     private static final ClassLoader _systemLoader = ClassLoader.getSystemClassLoader();
 
     public static void premain(String agentArgs, Instrumentation inst) {
+        SandboxGuard.enforce();
         if (!initialized.compareAndSet(false, true)) {
             Logger.warn("ZombieBuddy agent already installed; ignoring duplicate -javaagent entry.");
             return;

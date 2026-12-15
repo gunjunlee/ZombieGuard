@@ -133,8 +133,7 @@ public class LuaHandler implements HttpHandler {
                 String[] chunk = chunks.get(i);
                 String fileName = chunk[0];
                 String luaCode = chunk[1];
-                FuncState.currentFile = fileName;
-                FuncState.currentfullFile = fileName;
+                setFuncStateFile(fileName);
                 closure = LuaCompiler.loadstring(luaCode, fileName, sharedEnv);
 
                 if (i < chunks.size() - 1) {
@@ -183,8 +182,20 @@ public class LuaHandler implements HttpHandler {
                     }
                 }
             }
-            FuncState.currentFile = null;
-            FuncState.currentfullFile = null;
+            setFuncStateFile(null);
+        }
+    }
+
+    /** Best-effort compatibility across Project Zomboid builds with different FuncState fields. */
+    private static void setFuncStateFile(String fileName) {
+        for (String field : new String[] { "currentFile", "currentfullFile" }) {
+            try {
+                java.lang.reflect.Field f = FuncState.class.getDeclaredField(field);
+                f.setAccessible(true);
+                f.set(null, fileName);
+            } catch (Throwable ignored) {
+                // Field not present in this game build.
+            }
         }
     }
 

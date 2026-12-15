@@ -1,8 +1,17 @@
+buildscript {
+    repositories {
+        mavenCentral()
+    }
+    dependencies {
+        // Local authors.json signing task below uses BouncyCastle directly.
+        classpath 'org.bouncycastle:bcprov-jdk18on:1.86'
+    }
+}
+
 plugins {
     id 'java'
     id 'signing'
     id 'com.gradleup.shadow' version '9.6.1'
-    id 'io.github.zed-0xff.zb-gradle-plugin' version '1.0.3'
 }
 
 def DEFAULT_JVM = 25
@@ -48,7 +57,7 @@ dependencies {
     testImplementation 'org.assertj:assertj-core:3.27.7'
 }
 
-def MOD_ID = project.projectDir.parentFile.name
+def MOD_ID = project.findProperty('modId') ?: 'ZombieBuddy'
 jar {
     archiveBaseName.set(MOD_ID)
     archiveClassifier.set("plain")
@@ -244,32 +253,9 @@ sourceSets {
     }
 }
 
-// Copy native DLL to build/libs
-task copyNativeDll(type: Copy) {
-    description = 'Copies zbNative.dll to build/libs directory'
-    group = 'build'
-    
-    def sourceFile = file('../c/windows/zbNative.dll')
-    
-    doFirst {
-        if (!sourceFile.exists()) {
-            throw new RuntimeException("zbNative.dll not found at ${sourceFile.absolutePath}")
-        }
-        println "[ZB] Copying zbNative.dll from ${sourceFile.absolutePath} to ${buildDir}/libs"
-    }
-    
-    from sourceFile
-    into "$buildDir/libs"
-    
-    // Ensure task always runs
-    outputs.upToDateWhen { false }
-}
-
-// Gradle 9: signJarZBS and copyNativeDll both touch build/libs — declare ordering.
-tasks.whenTaskAdded { task ->
-    if (task.name == 'signJarZBS') {
-        task.dependsOn(tasks.named('copyNativeDll'))
-    }
+// Bundle the signed authors.json snapshot from the repository root as a classpath resource.
+processResources {
+    from('../authors.json')
 }
 
 tasks.named("check") {
@@ -279,21 +265,18 @@ tasks.named("check") {
 tasks.named("build") {
     dependsOn check
     dependsOn shadowJar
-    finalizedBy copyNativeDll
 }
 
 tasks.named("assemble") {
     dependsOn shadowJar
 }
 
-// Ensure copyNativeDll runs after the shaded agent JAR is built
-copyNativeDll.mustRunAfter shadowJar
-
 // disable annotation processing, JNI headers, and incremental compilation
 tasks.withType(JavaCompile).configureEach {
     options.generatedSourceOutputDirectory.set(provider { null })
     options.headerOutputDirectory.set(provider { null })
     options.incremental = false
+    options.compilerArgs << '-parameters'
 
     // doLast {
         // delete "${buildDir}/tmp"
@@ -484,36 +467,25 @@ task test_vanilla(type: Test) {
     classpath = sourceSets.testVanilla.runtimeClasspath
 }
 
-// Patched tests - run with javaagent
-// Run with: gradle test_patched
-task test_patched(type: Test) {
-    description = 'Runs patched tests (with javaagent) from test_patched directory'
-    group = 'verification'
-    
-    useJUnitPlatform()
-    dependsOn testJar
-    dependsOn testpatchesJar
-    dependsOn shadowJar  // Fat shaded ZombieBuddy.jar (javaagent)
+// Exercise the production premain under the same OS policy as the game.
+dependencies {
+    testPatchedImplementation 'org.junit.platform:junit-platform-launcher:6.1.3'
+}
 
-    // Use testPatched source set
-    testClassesDirs = sourceSets.testPatched.output.classesDirs
-    classpath = sourceSets.testPatched.runtimeClasspath
+def suite = layout.buildDirectory.dir("patched-suite")
+tasks.register("stagePatchedTests", Sync) {
+    dependsOn testpatchesJar, testJar, testPatchedClasses
+    into suite
+    from(testpatchesJar.archiveFile) { rename { "testpatches.jar" } }
+    from(sourceSets.testPatched.output)
+    from(configurations.testPatchedRuntimeClasspath - files(GAME_CLASSPATH)) { into "deps" }
+}
 
-    // Add javaagent JVM argument with patches_jar parameter
-    // Format: <path>:<package_name>
-    def patchesJarPath = testpatchesJar.archiveFile.get().asFile.absolutePath
-    def patchesPackageName = "me.zed_0xff.zombie_buddy.testpatches"
-
-    // Gson must be on the bootstrap classpath so it is visible when premain() runs.
-    // Deferred to doFirst so the configuration is fully resolved before we iterate.
-    doFirst {
-        def gsonJar = configurations.runtimeClasspath.find { it.name.contains("gson") }
-        if (!gsonJar) throw new GradleException("gson jar not found in runtimeClasspath")
-        def bcJar = configurations.runtimeClasspath.find { it.name.contains("bcprov") }
-        if (!bcJar) throw new GradleException("bouncycastle jar not found in runtimeClasspath")
-        jvmArgs "-Xbootclasspath/a:${gsonJar}${File.pathSeparator}${bcJar}"
-        jvmArgs "-javaagent:${shadowJar.archiveFile.get().asFile.absolutePath}=patches_jar=${patchesJarPath}:${patchesPackageName},config_dir=.config,prop_prefix=zb"
-    }
+tasks.register("test_patched", Exec) {
+    group = "verification"
+    dependsOn shadowJar, stagePatchedTests
+    executable = file("../runtime/target/debug/szb-launch" + (osName.contains("win") ? ".exe" : ""))
+    args "test", shadowJar.archiveFile.get().asFile.absolutePath, suite.get().asFile.absolutePath
 }
 
 // Unit tests (test/ source set) - e.g. AccessorTest, VersionCheckTest, PatchTest

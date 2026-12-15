@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Print or check the SHA-256 manifest for protected security-contract files."""
+import hashlib
+import pathlib
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+MANIFEST = ROOT / "tests" / "security" / "CONTRACT.sha256"
+PROTECTED = [
+    "runtime/src/bin/szb-launch.rs",
+    "runtime/src/bin/szb-probe.rs",
+    "runtime/src/scanner.rs",
+    "runtime/src/integrity.rs",
+    "runtime/src/probe.rs",
+    "runtime/src/sandbox.rs",
+    "runtime/src/policy.rs",
+    "runtime/tests/t1_security.rs",
+    "runtime/tests/scanner_tests.rs",
+    "java/src/main/java/me/zed_0xff/zombie_buddy/Agent.java",
+    "runtime/rules/default.yar",
+    "java/src/main/java/me/zed_0xff/zombie_buddy/SandboxGuard.java",
+    "scripts/verify-security-tests.sh",
+    "scripts/security-contract-hash.py",
+]
+
+def digest(rel: str) -> str:
+    h = hashlib.sha256()
+    with open(ROOT / rel, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def current() -> dict[str, str]:
+    return {rel: digest(rel) for rel in PROTECTED}
+
+def main() -> int:
+    if "--write" in sys.argv:
+        lines = [f"{h}  {rel}" for rel, h in current().items()]
+        MANIFEST.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        print(f"wrote {MANIFEST.relative_to(ROOT)}")
+        return 0
+    expected: dict[str, str] = {}
+    for line in MANIFEST.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        h, rel = line.split("  ", 1)
+        expected[rel] = h
+    actual = current()
+    problems = []
+    for rel in PROTECTED:
+        if rel not in expected:
+            problems.append(f"missing from manifest: {rel}")
+        elif expected[rel] != actual[rel]:
+            problems.append(
+                f"hash mismatch: {rel}\n  expected {expected[rel]}\n  actual   {actual[rel]}"
+            )
+    if problems:
+        print("SECURITY CONTRACT CHECK FAILED", file=sys.stderr)
+        for p in problems:
+            print(" - " + p, file=sys.stderr)
+        print(
+            "\nIf this change is intentional, a code owner must review it and run:\n"
+            "  python3 scripts/security-contract-hash.py --write\n",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"security contract check OK ({len(PROTECTED)} files)")
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())
