@@ -18,4 +18,4 @@ The trusted host consists of the OS, launcher, companion probe, built agent, loc
 
 ## Change control
 
-A same-branch hash manifest detects drift. GitHub permissions and independent review must enforce ownership of the security contract. A proposal from automation is untrusted. The diagnosis workflow receives fixed job labels only for repair, never raw logs. Its optional proposal and isolated retest jobs have no publishing authority. No automatic distribution of this preview is permitted while OS and licensed tests are incomplete.
+A same-branch hash manifest detects drift. The fork requires ten GitHub Actions checks and code owner review for protected paths on `master`, including administrator changes. Only repository administrators may create, move or delete tags. Keep administrator credentials out of automation. A proposal from automation is untrusted. The diagnosis workflow receives fixed job labels only for repair, never raw logs. Its optional proposal and isolated retest jobs have no publishing authority. No automatic distribution of this preview is permitted while OS and licensed tests are incomplete.
