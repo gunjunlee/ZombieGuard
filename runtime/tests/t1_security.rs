@@ -157,6 +157,20 @@ fn t1_probe_passes_under_hardened_policy() {
 }
 
 #[test]
+fn rejects_read_grants_covering_probe_canaries() {
+    let probe = probe_exe();
+    let (dir, opts, _listener) = fixture_setup();
+    let access = sandbox::GameAccess {
+        java: &probe,
+        readonly: &[dir.path().canonicalize().unwrap()],
+        cwd: &opts.root,
+        gui: false,
+    };
+    let err = sandbox::request(&probe, &opts, Some(&access)).unwrap_err();
+    assert!(err.to_string().contains("private probe fixtures"));
+}
+
+#[test]
 fn mutation_exposing_secret_is_detected() {
     require_supported();
     let probe = probe_exe();

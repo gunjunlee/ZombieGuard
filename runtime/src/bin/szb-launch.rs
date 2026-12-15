@@ -210,15 +210,13 @@ fn stage_mods(mods: &Path, inputs: &[String]) -> Result<Vec<String>> {
             .context("missing mod.info")?;
         ensure!(info.metadata()?.len() <= 65536, "mod.info is too large");
         let body = fs::read_to_string(info)?;
-        let id = body
-            .lines()
-            .find_map(|s| s.trim().strip_prefix("id="))
-            .context("missing mod ID")?
-            .trim();
+        let mut declared = body.lines().filter_map(|s| s.trim().strip_prefix("id="));
+        let id = declared.next().context("missing mod ID")?.trim();
+        ensure!(declared.next().is_none(), "multiple mod IDs in mod.info");
         ensure!(
             !id.is_empty()
                 && id.len() <= 128
-                && !id.contains([',', '{', '}', '=', '/', '\\'])
+                && !id.contains([',', '{', '}', '=', '/', '\\', '"', '#', ';'])
                 && !id.chars().any(char::is_control),
             "invalid mod ID"
         );
@@ -345,6 +343,9 @@ mod tests {
             "bad}",
             "",
             "bad/dir",
+            "first\nid=second",
+            "bad#id",
+            "bad\"id",
         ] {
             let tmp = tempfile::tempdir().unwrap();
             let src = tmp.path().join("src");

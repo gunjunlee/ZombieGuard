@@ -16,7 +16,7 @@ public final class SandboxGuard {
                 || !Set.of("mxc-seatbelt", "mxc-bubblewrap", "mxc-processcontainer").contains(backend)
                 || !env.getOrDefault("SZB_POLICY_SHA256", "").matches("[0-9a-f]{64}")
                 || env.containsKey("SZB_HOST_SECRET")
-                || !home.toString().equals(env.get("HOME"))
+                || !home.equals(Path.of(env.getOrDefault("HOME", "")))
                 || !Files.isReadable(home.resolve("in.txt"))
                 || Files.isReadable(home.resolveSibling("secret2.txt"))
                 || Files.isWritable(home.resolveSibling("readonly"))) {

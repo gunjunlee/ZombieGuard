@@ -299,6 +299,12 @@ pub fn request(
     let home = opts.root.join("allowed").canonicalize()?;
     let mut readonly = vec![opts.root.join("readonly").canonicalize()?, probe.clone()];
     if let Some(g) = game {
+        for path in g.readonly {
+            ensure!(
+                !opts.root.starts_with(path),
+                "read grant covers private probe fixtures"
+            );
+        }
         readonly.extend_from_slice(g.readonly);
     }
     let gui = game.is_some_and(|g| g.gui);

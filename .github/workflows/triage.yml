@@ -21,7 +21,7 @@ jobs:
       contents: read
       actions: read
     outputs:
-      repair: ${{ steps.classify.outputs.repair }}
+      repair: ${{ steps.scope.outputs.repair }}
       summary: ${{ steps.classify.outputs.summary }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,6 +37,17 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" |
             python3 scripts/triage.py > "$RUNNER_TEMP/result"
           echo "summary=$(tr '\n' ' ' < "$RUNNER_TEMP/result")" >> "$GITHUB_OUTPUT"
+      - id: scope
+        if: steps.classify.outputs.repair == 'true' && vars.CODEX_REPAIR_ENABLED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          # Only an error located in the one eligible file merits a proposal.
+          gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --log-failed > "$RUNNER_TEMP/failures"
+          if grep -Eq '(^|[ /])(runtime/)?src/bin/szb-scan\.rs:[0-9]+' "$RUNNER_TEMP/failures"; then
+            echo "repair=true" >> "$GITHUB_OUTPUT"
+          fi
 
   propose:
     needs: diagnose
@@ -68,7 +79,7 @@ jobs:
 
   retest:
     needs: propose
-    if: needs.propose.outputs.patch != 'NO_FIX' && needs.propose.outputs.patch != ''
+    if: needs.propose.result == 'success' && needs.propose.outputs.patch != 'NO_FIX' && needs.propose.outputs.patch != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

@@ -11,7 +11,7 @@ Use Rust 1.95, a C compiler, JDK 25 and a licensed Build 42 install. Set `JAVA_H
 ```sh
 cargo build --manifest-path runtime/Cargo.toml --locked --bins
 runtime/target/debug/szb-launch probe
-bash scripts/ci-java.sh
+SZB_TEST_MXC=1 bash scripts/ci-java.sh
 bash scripts/compat-check.sh
 ```
 

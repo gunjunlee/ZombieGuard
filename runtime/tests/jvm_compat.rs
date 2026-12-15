@@ -12,12 +12,17 @@ use std::{net::TcpListener, path::Path};
 #[ignore = "requires explicit JDK fixtures"]
 fn jvm_compat_inside_mxc() -> Result<()> {
     ensure!(std::env::var("SZB_TEST_MXC")? == "1");
-    let jdk = require_real_dir(Path::new(&std::env::var("SZB_TEST_JDK")?), "JDK")?;
+    // setup-java may expose the trusted tool cache through a version symlink.
+    let jdk = std::fs::canonicalize(std::env::var("SZB_TEST_JDK")?)?;
     let files = require_real_dir(Path::new(&std::env::var("SZB_TEST_FIXTURES")?), "fixtures")?;
     let java = require_regular_file(
         &jdk.join(format!("bin/java{}", std::env::consts::EXE_SUFFIX)),
         "java",
     )?;
+    ensure!(
+        java.starts_with(&jdk),
+        "JDK executable outside installation"
+    );
     let native = require_regular_file(Path::new(&std::env::var("SZB_TEST_NATIVE_LIB")?), "JNI")?;
     let probe = Path::new(env!("CARGO_BIN_EXE_szb-probe"));
 
@@ -38,6 +43,7 @@ fn jvm_compat_inside_mxc() -> Result<()> {
         format!("-Dnative.lib={}", utf8(&native)?),
         format!("-Djava.io.tmpdir={}", utf8(&home)?),
         format!("-Duser.home={}", utf8(&home)?),
+        "-Xbatch".into(),
         "-XX:+PrintCompilation".into(),
         format!("-javaagent:{}", utf8(&files.join("guard-agent.jar"))?),
         format!("-javaagent:{}", utf8(&files.join("compat-agent.jar"))?),
@@ -47,7 +53,13 @@ fn jvm_compat_inside_mxc() -> Result<()> {
     ];
     let access = GameAccess {
         java: &java,
-        readonly: &[jdk, files],
+        readonly: &[
+            jdk,
+            files.join("classes"),
+            files.join("guard-agent.jar"),
+            files.join("compat-agent.jar"),
+            native,
+        ],
         cwd: &home,
         gui: false,
     };
