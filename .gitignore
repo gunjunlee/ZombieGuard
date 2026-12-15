@@ -1,0 +1,14 @@
+*.class
+*.exe
+*.jar
+*.local
+*.log
+
+.classpath
+.cursor
+.gradle
+.project
+.settings
+
+build
+tmp
