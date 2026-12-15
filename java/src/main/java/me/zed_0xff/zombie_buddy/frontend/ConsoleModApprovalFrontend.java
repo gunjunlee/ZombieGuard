@@ -35,12 +35,16 @@ public final class ConsoleModApprovalFrontend implements ModApprovalFrontend {
             System.out.println("JAR:       " + e.jarAbsolutePath);
             System.out.println("SHA-256:   " + e.sha256);
             System.out.println("Updated:   " + formatDate(e.date));
+            System.out.println("Steam:     " + steamStatus(e));
             System.out.println("ZBS valid: " + e.zbs.valid());
             if (!Utils.isBlank(e.zbs.notice())) {
                 System.out.println("ZBS note:  " + e.zbs.notice());
             }
             boolean allow;
-            if (e.zbs.invalid()) {
+            if (e.steamBan != null) {
+                System.out.println("Steam Workshop mod is banned — load will be denied.");
+                allow = false;
+            } else if (e.zbs.invalid()) {
                 System.out.println("ZBS invalid — load will be denied.");
                 allow = false;
             } else {
@@ -82,6 +86,16 @@ public final class ConsoleModApprovalFrontend implements ModApprovalFrontend {
             }
             System.out.println("Please answer y or n.");
         }
+    }
+
+    private static String steamStatus(JarBatchApprovalProtocol.Entry e) {
+        if (e.steamBan != null) {
+            return "banned" + (!Utils.isBlank(e.steamBan.reason()) ? " (" + e.steamBan.reason() + ")" : "");
+        }
+        if (e.workshopItemId != null && !e.isSteamStatusKnown()) {
+            return "unknown (offline)";
+        }
+        return "not banned";
     }
 
     private static String formatDate(Date date) {

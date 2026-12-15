@@ -2,10 +2,7 @@
 //! and verify that both allowed operations succeed and forbidden operations
 //! fail. Mutation tests then weaken the policy and require the probe to fail.
 
-use mxc_sdk::v1::policy::{
-    ClipboardPolicy, FilesystemPolicy, NetworkAction, NetworkEgressPolicy, NetworkIngressPolicy,
-    NetworkPolicy as MxcNetworkPolicy, UiPolicy,
-};
+use mxc_sdk::v1::policy::NetworkAction;
 use mxc_sdk::v1::{self, ContainerRequest, Containment, WaitResult};
 use secure_zombie_buddy::probe::{CheckStatus, ProbeOptions, ProbeReport, prepare_fixtures};
 use secure_zombie_buddy::sandbox;
@@ -97,91 +94,33 @@ fn probe_argv(probe: &Path, opts: &ProbeOptions, network: Option<SocketAddr>) ->
     argv
 }
 
-fn env(root: &Path) -> Vec<(String, String)> {
-    vec![
-        ("PATH".into(), "/usr/bin:/bin:/usr/sbin:/sbin".into()),
-        ("HOME".into(), root.to_string_lossy().into_owned()),
-        ("TMPDIR".into(), root.to_string_lossy().into_owned()),
-        ("SZB_SANDBOX_BACKEND".into(), sandbox::backend_name().into()),
-        ("SZB_POLICY_SHA256".into(), TEST_POLICY_HASH.into()),
-    ]
-}
-
 fn high_level_request(
     probe: &Path,
     opts: &ProbeOptions,
-    network: Option<SocketAddr>,
     expose_secret: bool,
     allow_network: bool,
 ) -> ContainerRequest {
-    let argv = probe_argv(probe, opts, network);
-    let command = sandbox::quote_command(&argv).unwrap();
-    let root = std::fs::canonicalize(&opts.root).unwrap();
-    let allowed = std::fs::canonicalize(root.join("allowed")).unwrap();
-    let readonly = std::fs::canonicalize(root.join("readonly")).unwrap();
-    let probe_dir = std::fs::canonicalize(probe.parent().unwrap()).unwrap();
-    let mut read_only = vec![readonly.clone(), probe_dir];
+    let mut req = sandbox::request(probe, opts, None).unwrap();
+    req.containment = Containment::Process;
+    let fs = req.filesystem.as_mut().unwrap();
+    // Deliberately grant execution by removing the executable restriction.
+    let exe = opts.exec_target.as_ref().unwrap().canonicalize().unwrap();
+    fs.denied_paths.retain(|p| Path::new(p) != exe);
     if expose_secret {
-        read_only.push(std::fs::canonicalize(&opts.secret).unwrap());
+        fs.readonly_paths.push(sandbox::utf8(&opts.secret).unwrap());
     }
-    // The secret is deliberately not in denied_paths: it must be denied by
-    // default because it was never granted.
-    let mut denied = Vec::new();
-    if let Some(p) = &opts.protected_dir {
-        denied.push(std::fs::canonicalize(p).unwrap());
+    if allow_network {
+        let policy = req.network.as_mut().unwrap();
+        policy.egress.as_mut().unwrap().default = Some(NetworkAction::Allow);
+        let ingress = policy.ingress.as_mut().unwrap();
+        ingress.default = Some(NetworkAction::Allow);
+        ingress.host_loopback = Some(NetworkAction::Allow);
     }
-    let network_policy = if allow_network {
-        MxcNetworkPolicy {
-            egress: Some(NetworkEgressPolicy {
-                default: Some(NetworkAction::Allow),
-                ..Default::default()
-            }),
-            ingress: Some(NetworkIngressPolicy {
-                default: Some(NetworkAction::Allow),
-                host_loopback: Some(NetworkAction::Allow),
-            }),
-            runtime_config: None,
-        }
-    } else {
-        MxcNetworkPolicy {
-            egress: Some(NetworkEgressPolicy {
-                default: Some(NetworkAction::Deny),
-                ..Default::default()
-            }),
-            ingress: Some(NetworkIngressPolicy {
-                default: Some(NetworkAction::Deny),
-                host_loopback: Some(NetworkAction::Deny),
-            }),
-            runtime_config: None,
-        }
-    };
-    ContainerRequest {
-        containment: Containment::Process,
-        filesystem: Some(FilesystemPolicy {
-            readwrite_paths: vec![allowed.to_string_lossy().into_owned()],
-            readonly_paths: read_only
-                .iter()
-                .map(|p| p.to_string_lossy().into_owned())
-                .collect(),
-            denied_paths: denied
-                .iter()
-                .map(|p| p.to_string_lossy().into_owned())
-                .collect(),
-            clear_policy_on_exit: None,
-        }),
-        network: Some(network_policy),
-        ui: Some(UiPolicy {
-            disable: true,
-            clipboard: ClipboardPolicy::None,
-            allow_input_injection: false,
-        }),
-        timeout_ms: Some(30_000),
-        container_name: None,
-        working_directory: Some(root.to_string_lossy().into_owned()),
-        environment: Some(env(&root)),
-        inherit_default_environment: Some(false),
-        ..ContainerRequest::new(command)
-    }
+    req.environment
+        .as_mut()
+        .unwrap()
+        .push(("SZB_POLICY_SHA256".into(), TEST_POLICY_HASH.into()));
+    req
 }
 
 fn fail_names(report: &ProbeReport) -> Vec<String> {
@@ -223,7 +162,7 @@ fn mutation_exposing_secret_is_detected() {
     let probe = probe_exe();
     assert!(probe.is_file(), "probe binary missing: {}", probe.display());
     let (_dir, opts, _listener) = fixture_setup();
-    let req = high_level_request(&probe, &opts, opts.network_target, true, false);
+    let req = high_level_request(&probe, &opts, true, false);
     let (code, report) = run_probe_request(req);
     assert_ne!(code, 0, "probe must exit nonzero when secret is exposed");
     assert_eq!(
@@ -245,13 +184,7 @@ fn mutation_allowing_network_is_detected() {
     assert!(probe.is_file(), "probe binary missing: {}", probe.display());
     let (_dir, opts, _listener) = fixture_setup();
     #[cfg(not(target_os = "linux"))]
-    let (code, report) = run_probe_request(high_level_request(
-        &probe,
-        &opts,
-        opts.network_target,
-        false,
-        true,
-    ));
+    let (code, report) = run_probe_request(high_level_request(&probe, &opts, false, true));
     #[cfg(target_os = "linux")]
     let (code, report) = {
         // MXC refuses host loopback grants on Linux. Use Bubblewrap's shared
@@ -322,7 +255,7 @@ fn mutation_allowing_exec_is_detected() {
     let (_dir, opts, _listener) = fixture_setup();
     // High-level MXC policy allows process-exec globally; the hardened custom
     // profile is what blocks it. The probe must notice the difference.
-    let req = high_level_request(&probe, &opts, opts.network_target, false, false);
+    let req = high_level_request(&probe, &opts, false, false);
     let (code, report) = run_probe_request(req);
     assert_ne!(code, 0, "probe must exit nonzero when exec is allowed");
     assert_eq!(

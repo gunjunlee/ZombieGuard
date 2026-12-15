@@ -419,7 +419,8 @@ final class ImguiApprovalDialog {
         boolean zbsYes = e.zbs.valid();
         boolean zbsNo = e.zbs.invalid();
         boolean steamBanYes = e.steamBan != null;
-        int rowColor = steamBanYes || zbsNo ? ROW_BAD : (zbsYes ? ROW_OK : 0);
+        boolean steamStatusUnknown = e.workshopItemId != null && !e.isSteamStatusKnown();
+        int rowColor = steamBanYes || zbsNo ? ROW_BAD : (zbsYes && !steamStatusUnknown ? ROW_OK : 0);
 
         tableRowHeight = rowHeight(e);
         ImGui.tableNextRow(0, tableRowHeight);
@@ -506,11 +507,14 @@ final class ImguiApprovalDialog {
     private void drawSteamBan(JarBatchApprovalProtocol.Entry e) {
         if (e.steamBan != null) {
             cellCenteredTextColored(1.0f, 0.25f, 0.25f, 1.0f, "Yes");
+            if (!Utils.isBlank(e.steamBan.reason())) {
+                showTooltipIfHovered(e.steamBan.reason());
+            }
+        } else if (e.workshopItemId != null && !e.isSteamStatusKnown()) {
+            cellCenteredTextColored(ALERT_TEXT, "Unknown");
+            showTooltipIfHovered("Steam Workshop ban/uploader status unavailable (offline).");
         } else {
             cellCenteredTextColored(STEAM_BAN_NO, "No");
-        }
-        if (e.steamBan != null && !Utils.isBlank(e.steamBan.reason())) {
-            showTooltipIfHovered(e.steamBan.reason());
         }
     }
 
@@ -848,7 +852,8 @@ final class ImguiApprovalDialog {
             } else {
                 e.flags = e.flags.without(MF_PERSIST);
             }
-            if (persistDecisions.get() && trustAuthor[i].get() && canTrustAuthor(e)) {
+            if (persistDecisions.get() && e.isSteamStatusKnown()
+                    && trustAuthor[i].get() && canTrustAuthor(e)) {
                 e.flags = e.flags.with(MF_TRUST_AUTHOR);
             } else {
                 e.flags = e.flags.without(MF_TRUST_AUTHOR);
@@ -870,7 +875,8 @@ final class ImguiApprovalDialog {
     }
 
     private boolean canTrustAuthor(JarBatchApprovalProtocol.Entry e) {
-        if (!e.zbs.valid() || e.steamBan != null || e.zbs.authorSteamId() == null) {
+        if (!e.zbs.valid() || e.steamBan != null || e.zbs.authorSteamId() == null
+                || !e.isSteamStatusKnown()) {
             return false;
         }
         return !authorsWithBannedMods.contains(e.zbs.authorSteamId().toString());
@@ -882,6 +888,9 @@ final class ImguiApprovalDialog {
         }
         if (e.zbs.authorSteamId() != null && authorsWithBannedMods.contains(e.zbs.authorSteamId().toString())) {
             return "Cannot trust author: they have a banned mod in this batch.";
+        }
+        if (e.workshopItemId != null && !e.isSteamStatusKnown()) {
+            return "Cannot trust author: Workshop ban/uploader status unavailable.";
         }
         if (e.zbs.invalid()) {
             return "Cannot trust author: signature is invalid.";

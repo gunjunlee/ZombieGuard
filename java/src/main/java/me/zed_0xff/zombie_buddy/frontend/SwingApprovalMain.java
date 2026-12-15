@@ -107,7 +107,7 @@ public final class SwingApprovalMain {
                 return;
             }
 
-            // Author column: SteamID64 → label via KnownAuthors (GitHub + ~/.zombie_buddy cache).
+            // Author column: SteamID64 → label via KnownAuthors (bundled signed snapshot).
             final Map<SteamID64, String> steamIdToDisplayName = KnownAuthors.loadSteamIdToDisplayName();
             SwingUtilities.invokeLater(() -> showDialog(entries, resp, steamIdToDisplayName));
         } catch (Exception e) {
@@ -220,7 +220,9 @@ public final class SwingApprovalMain {
             boolean zbsNo = e.zbs.invalid();
             boolean zbsUnsigned = e.zbs.unsigned();
             boolean steamBanYes = e.steamBan != null;
-            Color rowBg = steamBanYes ? ZBS_ROW_BAD : (zbsYes ? ZBS_ROW_OK : (zbsNo ? ZBS_ROW_BAD : null));
+            boolean steamStatusUnknown = e.workshopItemId != null && !e.isSteamStatusKnown();
+            Color rowBg = steamBanYes ? ZBS_ROW_BAD
+                : (zbsYes && !steamStatusUnknown ? ZBS_ROW_OK : (zbsNo ? ZBS_ROW_BAD : null));
 
             c.gridy = i + 1;
             c.gridx = COL_MOD;
@@ -315,14 +317,16 @@ public final class SwingApprovalMain {
             c.gridx = COL_STEAM_BAN;
             c.weightx = W_STEAM_BAN;
             c.fill = GridBagConstraints.BOTH;
-            JLabel banStatusLab = new JLabel(steamBanYes ? "Yes" : "No");
+            JLabel banStatusLab = new JLabel(steamBanYes ? "Yes" : (steamStatusUnknown ? "Unknown" : "No"));
             banStatusLab.setHorizontalAlignment(SwingConstants.CENTER);
-            if (!steamBanYes) {
+            if (!steamBanYes && !steamStatusUnknown) {
                 banStatusLab.setForeground(STEAM_BAN_NO);
             }
             applyRowBackground(banStatusLab, rowBg);
             if (e.steamBan != null && !Utils.isBlank(e.steamBan.reason())) {
                 banStatusLab.setToolTipText(escapeHtml(e.steamBan.reason()));
+            } else if (steamStatusUnknown) {
+                banStatusLab.setToolTipText("Steam Workshop ban/uploader status unavailable (offline).");
             }
             grid.add(banStatusLab, c);
 
@@ -351,13 +355,18 @@ public final class SwingApprovalMain {
             c.fill = GridBagConstraints.BOTH;
             grid.add(radios, c);
 
-            boolean canTrustThisAuthor = showTrustColumn && zbsYes && !steamBanYes
+            boolean canTrustThisAuthor = showTrustColumn && zbsYes && !steamBanYes && e.isSteamStatusKnown()
                 && (zbsSteamId.isEmpty() || !authorsWithBannedMods.contains(zbsSteamId));
             JCheckBox trustCb = new JCheckBox("", canTrustThisAuthor && e.flags.has(MF_TRUST_AUTHOR));
             trustCb.setEnabled(canTrustThisAuthor);
-            if (!canTrustThisAuthor && showTrustColumn && zbsYes && !zbsSteamId.isEmpty()
-                    && authorsWithBannedMods.contains(zbsSteamId)) {
-                trustCb.setToolTipText("Cannot trust author: they have a banned mod in this batch.");
+            if (!canTrustThisAuthor && showTrustColumn && zbsYes && !zbsSteamId.isEmpty()) {
+                if (steamBanYes) {
+                    trustCb.setToolTipText("Cannot trust author: this mod has a Steam ban.");
+                } else if (!e.isSteamStatusKnown()) {
+                    trustCb.setToolTipText("Cannot trust author: Workshop ban/uploader status unavailable.");
+                } else if (authorsWithBannedMods.contains(zbsSteamId)) {
+                    trustCb.setToolTipText("Cannot trust author: they have a banned mod in this batch.");
+                }
             }
             applyRowBackground(trustCb, rowBg);
             trustChecks[i] = trustCb;
@@ -498,7 +507,8 @@ public final class SwingApprovalMain {
                     } else {
                         e.flags = e.flags.without(MF_PERSIST);
                     }
-                    if (savePersist.isSelected() && trustChecks[k].isSelected() && trustChecks[k].isEnabled()) {
+                    if (savePersist.isSelected() && e.isSteamStatusKnown()
+                            && trustChecks[k].isSelected() && trustChecks[k].isEnabled()) {
                         e.flags = e.flags.with(MF_TRUST_AUTHOR);
                     } else {
                         e.flags = e.flags.without(MF_TRUST_AUTHOR);
@@ -536,7 +546,8 @@ public final class SwingApprovalMain {
     private static boolean shouldShowTrustColumn(
             List<JarBatchApprovalProtocol.Entry> entries, Set<String> authorsWithBannedMods) {
         for (JarBatchApprovalProtocol.Entry e : entries) {
-            if (e.zbs.valid() && e.steamBan == null && e.zbs.authorSteamId() != null
+            if (e.zbs.valid() && e.steamBan == null && e.isSteamStatusKnown()
+                    && e.zbs.authorSteamId() != null
                     && !authorsWithBannedMods.contains(e.zbs.authorSteamId().toString())) {
                 return true;
             }

@@ -283,36 +283,43 @@ fn snapshot(src: &Path, dst: &Path, depth: u8, limits: &mut (usize, u64)) -> Res
 }
 
 fn run(request: v1::ContainerRequest, mode: &str) -> Result<u8> {
+    use std::io::Read;
+
+    let mut child = v1::spawn(request, Default::default())?;
+    if !child.warnings().is_empty() {
+        child.kill()?;
+        bail!("MXC warnings: {:?}", child.warnings());
+    }
     if mode == "run" {
-        let mut child = v1::spawn(request, Default::default())?;
-        ensure!(
-            child.warnings().is_empty(),
-            "MXC warnings: {:?}",
-            child.warnings()
-        );
         return match child.wait()? {
             WaitResult::Exited(code) => Ok(u8::try_from(code)?),
             _ => bail!("game timed out"),
         };
     }
-    let result = v1::run(request, Default::default())?;
-    for log in [&result.stdout, &result.stderr] {
-        let text = String::from_utf8_lossy(log);
-        for line in text.lines().take(1000) {
-            println!("{}", line.replace(char::is_control, ""));
-        }
+
+    // Bound the untrusted JVM's output. MXC drains stderr during wait().
+    const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
+    let stdout = child.take_stdout().context("missing JVM stdout")?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let result = stdout.take(MAX_OUTPUT + 1).read_to_end(&mut bytes);
+        let _ = tx.send(result.map(|_| bytes));
+    });
+    let outcome = child.wait()?;
+    let bytes = rx.recv_timeout(std::time::Duration::from_secs(5))??;
+    ensure!(
+        bytes.len() as u64 <= MAX_OUTPUT,
+        "JVM output exceeded 4 MiB"
+    );
+    let output = String::from_utf8_lossy(&bytes);
+    for line in output.lines() {
+        println!("{}", line.replace(char::is_control, ""));
     }
     ensure!(
-        result.warnings.is_empty(),
-        "MXC warnings: {:?}",
-        result.warnings
+        matches!(outcome, WaitResult::Exited(0)),
+        "JVM failed: {outcome:?}"
     );
-    ensure!(
-        matches!(result.outcome, WaitResult::Exited(0)),
-        "JVM failed: {:?}",
-        result.outcome
-    );
-    let output = String::from_utf8_lossy(&result.stdout);
     ensure!(
         output.contains("SandboxGuard passed"),
         "agent failed to start"
@@ -333,6 +340,26 @@ mod tests {
     fn no_launch_override() {
         for arg in ["--exec", "--no-probe", "--no-yara", "--policy", "--java"] {
             assert!(launch(&[arg.into()]).is_err());
+        }
+    }
+
+    #[test]
+    fn invalid_or_duplicate_mod_ids_block_staging() {
+        for id in [
+            "ZombieBuddy",
+            "zombiebuddy",
+            "bad,id",
+            "bad}",
+            "",
+            "bad/dir",
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let src = tmp.path().join("src");
+            let dst = tmp.path().join("mods");
+            fs::create_dir(&src).unwrap();
+            fs::create_dir(&dst).unwrap();
+            fs::write(src.join("mod.info"), format!("id={id}\n")).unwrap();
+            assert!(stage_mods(&dst, &[utf8(&src).unwrap()]).is_err());
         }
     }
 

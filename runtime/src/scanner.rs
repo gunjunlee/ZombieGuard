@@ -899,6 +899,7 @@ fn scan_data(
     if start.elapsed() > MAX_SCAN_TIME {
         bail!("mod scan exceeded time budget");
     }
+    yara_scanner.set_timeout(MAX_SCAN_TIME.saturating_sub(start.elapsed()));
     match yara_scanner.scan(data) {
         Ok(results) => {
             for rule in results.matching_rules() {

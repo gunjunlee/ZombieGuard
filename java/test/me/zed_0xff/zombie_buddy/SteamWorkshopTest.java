@@ -22,7 +22,9 @@ class SteamWorkshopTest {
         assertNotNull(item);
         assertNotNull(item.ban());
         assertNull(item.ban().status());
+        assertFalse(item.ban().statusKnown());
         assertNull(item.creatorSteamId64());
+        assertFalse(item.metadataKnown());
         assertTrue(item.ban().reason().contains("disabled"));
     }
 }

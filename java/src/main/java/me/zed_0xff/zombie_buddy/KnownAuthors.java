@@ -11,7 +11,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -23,8 +22,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Loads the authors list from the local cache or the bundled signed snapshot.
- * No remote refresh is performed; every candidate is signature-verified before use.
+ * Loads the authors list from the bundled signed snapshot.
+ * No remote refresh or local cache override is used; the snapshot is signature-verified before use.
  *
  * <p>File format: JSON object with {@code updated_at}, {@code authors}, and {@code signature} fields.
  * The signature is Ed25519 over {@code "ZBAuthors:" + sha256hex(file_with_signature_value_cleared)},
@@ -36,8 +35,7 @@ public final class KnownAuthors {
     public static final String REMOTE_URL      = "";
     public static final String CACHE_FILE_NAME = "authors.json";
 
-    // Ed25519 public key for verifying authors.json. Same key as ZBS signing key, baked into
-    // the JAR (which is X.509-signed), so it can't be tampered with at runtime.
+    // Ed25519 public key for verifying the bundled authors.json snapshot.
     static final String AUTHORS_PUBKEY_HEX = "c0fe7daaa1fbd1ee54096d96669a7bbb10cd0a2ad08949d664d4804c50e34db1";
 
     // Matches the signature field value; groups: (prefix-with-quote) (hex) (closing-quote)
@@ -68,27 +66,20 @@ public final class KnownAuthors {
     }
 
     /**
-     * Loads the local cache if present and valid, otherwise falls back to the bundled signed snapshot.
-     * Returns an empty map if neither verifies. No network access is performed.
+     * Loads the bundled signed snapshot and verifies its signature.
+     * Returns an empty map if the bundled snapshot is missing or invalid. No network or local cache is used.
      */
     public static Map<SteamID64, AuthorEntry> loadAuthors() {
-        String body = readCache();
-        if (body != null) {
-            if (verifySignature(body)) {
-                return parseAuthorsJSON(body);
-            }
-            Logger.warn("authors.json: invalid signature in cache, ignoring");
-        }
-        body = readBundled();
-        if (body != null && verifySignature(body)) {
-            return parseAuthorsJSON(body);
-        }
+        String body = readBundled();
         if (body == null) {
             Logger.warn("authors.json: bundled snapshot not found");
-        } else {
-            Logger.warn("authors.json: invalid signature in bundled snapshot, ignoring");
+            return Collections.emptyMap();
         }
-        return Collections.emptyMap();
+        if (!verifySignature(body)) {
+            Logger.warn("authors.json: invalid signature in bundled snapshot, ignoring");
+            return Collections.emptyMap();
+        }
+        return parseAuthorsJSON(body);
     }
 
     public static Map<SteamID64, String> loadSteamIdToDisplayName() {
@@ -153,18 +144,6 @@ public final class KnownAuthors {
             }
         } catch (IOException e) {
             Logger.warn("Could not read bundled authors snapshot: " + e.getMessage());
-        }
-        return null;
-    }
-
-    private static String readCache() {
-        try {
-            Path p = cachePath();
-            if (Files.isRegularFile(p)) {
-                return Files.readString(p, StandardCharsets.UTF_8);
-            }
-        } catch (IOException e) {
-            Logger.warn("Could not read authors cache: " + e.getMessage());
         }
         return null;
     }

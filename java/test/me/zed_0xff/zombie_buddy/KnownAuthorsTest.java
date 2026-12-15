@@ -40,12 +40,14 @@ class KnownAuthorsTest {
     }
 
     @Test
-    void loadAuthors_withInvalidCache_fallsBackToBundledSnapshot() throws Exception {
-        Files.writeString(tempDir.resolve(KnownAuthors.CACHE_FILE_NAME),
-            "{\"updated_at\":\"x\",\"authors\":[{\"id\":1,\"name\":\"A\",\"keys\":[]}],\"signature\":\"00\"}");
+    void loadAuthors_ignoresLocalCacheOverrideAndUsesBundledSnapshot() throws Exception {
+        String cache = "{\"updated_at\":\"x\",\"authors\":[{\"id\":1,\"name\":\"A\",\"keys\":[]}],\"signature\":\"00\"}";
+        Path cacheFile = tempDir.resolve(KnownAuthors.CACHE_FILE_NAME);
+        Files.writeString(cacheFile, cache);
 
         var authors = KnownAuthors.loadAuthors();
         assertFalse(authors.isEmpty());
         assertTrue(authors.values().stream().anyMatch(a -> "Zed".equals(a.name)));
+        assertEquals(cache, Files.readString(cacheFile));
     }
 }

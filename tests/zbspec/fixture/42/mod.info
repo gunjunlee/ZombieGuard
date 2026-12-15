@@ -1,0 +1,4 @@
+name=ZBSpec Fixture
+id=ZBSpecFixture
+author=Secure ZombieBuddy
+description=Offline ZBSpec-compatible Lua integration fixture; no Java mod, no network, no saves.

@@ -24,6 +24,6 @@ runtime/target/debug/szb-launch smoke java/build/jdk25/libs/ZombieBuddy.jar
 runtime/target/debug/szb-launch run java/build/jdk25/libs/ZombieBuddy.jar /path/to/mod
 ```
 
-Pass individual mod directories with a `mod.info` under the root, `42` or `common`. The launcher stages the directories read-only. Selecting a mod for staging does not approve or enable it. Never pass the upstream agent, your home directory, a Steam library or an entire Workshop collection. Remove legacy Steam agent arguments before switching.
+Pass individual mod directories with a `mod.info` under the root, `42` or `common`. The launcher scans a read-only snapshot and enables the selected IDs for this session. Java approval still applies. Never pass the upstream agent, your home directory, a Steam library or an entire Workshop collection. Remove legacy Steam agent arguments before switching.
 
 [Modding guide](doc/ModdingGuide.md) · [2.x migration](doc/Migrating2xTo3x.md) · [Offline signatures](doc/ModSigning.md)

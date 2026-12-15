@@ -331,14 +331,15 @@ public class Loader {
         if (entries == null) return;
         for (JarBatchApprovalProtocol.Entry entry : entries) {
             if (entry == null || entry.decision == null || Utils.isBlank(entry.sha256)) continue;
-            boolean allow = entry.decision;
+            boolean allow = entry.decision && entry.steamBan == null;
             disk.put(entry.sha256, allow);
             g_sessionJarDecisions.put(entry.sha256, allow);
             if (entry.flags.has(MF_PERSIST)) {
                 storeDecision(entry.sha256, allow, entry.modId, entry.workshopItemId,
                     entry.zbs.valid() ? entry.zbs.authorSteamId() : null);
             }
-            if (entry.flags.has(MF_PERSIST) && entry.zbs.valid() && entry.zbs.authorSteamId() != null) {
+            if (entry.flags.has(MF_PERSIST) && entry.zbs.valid() && entry.zbs.authorSteamId() != null
+                    && entry.isSteamStatusKnown()) {
                 if (entry.flags.has(MF_TRUST_AUTHOR)) {
                     storeTrustedAuthor(entry.zbs.authorSteamId());
                 } else if (isAuthorTrusted(entry.zbs.authorSteamId())) {
@@ -787,7 +788,7 @@ public class Loader {
         // Pre-compute per-mod context to avoid duplicate work in prompt and load loops
         record ModCtx(String modId, Path jarPath, String hash, WorkshopItemID workshopItemId,
                       SteamWorkshop.ItemDetails workshopDetails, SteamWorkshop.BanInfo banInfo, boolean steamBanned,
-                      ZBSVerifier.CheckResult zbsResult) {}
+                      boolean steamStatusKnown, ZBSVerifier.CheckResult zbsResult) {}
         List<ModCtx> modContexts = new ArrayList<>();
 
         for (int i = 0; i < jModInfos.size(); i++) {
@@ -801,7 +802,10 @@ public class Loader {
                 ? new SteamWorkshop.BanInfo(null, "Workshop id not found in mod path.")
                 : (workshopDetails != null ? workshopDetails.ban() : null);
             boolean steamBanned = banInfo != null && Boolean.TRUE.equals(banInfo.status());
-            modContexts.add(new ModCtx(modId, jarPath, hash, workshopItemId, workshopDetails, banInfo, steamBanned, zbsCheck(jarPath, hash, workshopItemId, zbsCtx)));
+            boolean steamStatusKnown = workshopItemId == null
+                || (workshopDetails != null && workshopDetails.metadataKnown());
+            modContexts.add(new ModCtx(modId, jarPath, hash, workshopItemId, workshopDetails, banInfo, steamBanned,
+                steamStatusKnown, zbsCheck(jarPath, hash, workshopItemId, zbsCtx)));
         }
         for (ModCtx ctx : modContexts) {
             untrustAuthorForBannedMod(
@@ -856,7 +860,8 @@ public class Loader {
                     // so the user sees their earlier choices pre-filled in the dialog.
                     decision = g_sessionJarDecisions.get(ctx.hash);
                 }
-                if (!g_forceApprovalDialog && !ctx.steamBanned && zbs.valid() && isAuthorTrusted(authorID)) {
+                if (!g_forceApprovalDialog && !ctx.steamBanned && ctx.steamStatusKnown
+                        && zbs.valid() && isAuthorTrusted(authorID)) {
                     // Auto-approve for this session only — trusted-author approvals are not persisted
                     // because the trust comes from the author record, not the specific JAR hash.
                     approvals.put(ctx.hash, Boolean.TRUE);
@@ -869,7 +874,8 @@ public class Loader {
                     if (decision != null) continue;
                 }
                 ModFlags entryFlags = new ModFlags(isDecisionStored(ctx.hash, decision) ? MF_PERSIST : MF_NONE);
-                if (zbs.valid() && authorID != null && isAuthorTrusted(authorID) && !ctx.steamBanned) {
+                if (zbs.valid() && authorID != null && isAuthorTrusted(authorID)
+                        && !ctx.steamBanned && ctx.steamStatusKnown) {
                     entryFlags = entryFlags.with(MF_TRUST_AUTHOR);
                 }
                 final boolean bHasManifestPreload = PreloadMods.hasManifestPreload(ctx.jarPath);
@@ -890,7 +896,8 @@ public class Loader {
                     entryFlags,
                     modDisplay,
                     zbs,
-                    steamBan
+                    steamBan,
+                    ctx.steamStatusKnown
                 ));
             }
             if (!batchEntries.isEmpty()) {

@@ -160,23 +160,40 @@ public final class Pipeline {
     }
 
     public void transformJarClasses(JarContext jctx, List<String> classNames) {
+        transformJarClasses(jctx, classNames, null);
+    }
+
+    /** Transform classes already in memory, optionally accumulating an advisory API-usage summary. */
+    public void transformJarClasses(JarContext jctx, List<String> classNames, ModApiUsage usage) {
         Unshadow.collectShadowDescriptorMappings(jctx, classNames);
 
         for (String className : classNames) {
             byte[] classBytes = jctx.getClassBytes(className);
             if (classBytes == null) continue;
 
+            if (usage != null) {
+                usage.addClass(className, classBytes);
+            }
             jctx.setClassBytes(className, transformClass(className, classBytes, jctx));
         }
     }
 
-    /** Transform {@code sourceJar} in memory (patch-load pipeline). */
+    /** Transform {@code sourceJar} in memory (mod patch-load pipeline). */
     public static TransformedJar transformPatchJar(java.nio.file.Path sourceJar, String packageName) throws IOException {
-        return transformPatchJar(java.nio.file.Files.readAllBytes(sourceJar.toRealPath()), packageName);
+        return transformPatchJar(java.nio.file.Files.readAllBytes(sourceJar.toRealPath()), packageName, !isBundledPatchPackage(packageName));
     }
 
     /** Transform embedded patch-jar bytes in memory (patch-load pipeline). */
     public static TransformedJar transformPatchJar(byte[] jarBytes, String packageName) throws IOException {
+        return transformPatchJar(jarBytes, packageName, !isBundledPatchPackage(packageName));
+    }
+
+    private static boolean isBundledPatchPackage(String packageName) {
+        return "me.zed_0xff.zombie_buddy.patches".equals(packageName)
+            || (packageName != null && packageName.startsWith("me.zed_0xff.zombie_buddy.patches."));
+    }
+
+    private static TransformedJar transformPatchJar(byte[] jarBytes, String packageName, boolean analyzeModUsage) throws IOException {
         Map<String, byte[]> classes = new HashMap<>();
         ArrayList<String> classNames = new ArrayList<>();
         LinkedHashMap<String, byte[]> resources = new LinkedHashMap<>();
@@ -200,7 +217,7 @@ public final class Pipeline {
             }
         }
 
-        return transformParsedJar(classes, classNames, resources, manifest, packageName);
+        return transformParsedJar(classes, classNames, resources, manifest, packageName, analyzeModUsage);
     }
 
     private static TransformedJar transformParsedJar(
@@ -208,13 +225,22 @@ public final class Pipeline {
             ArrayList<String> classNames,
             LinkedHashMap<String, byte[]> resources,
             Manifest manifest,
-            String packageName
+            String packageName,
+            boolean analyzeModUsage
     ) throws IOException {
 
         Pipeline pipeline = patchLoad();
+        ModApiUsage usage = analyzeModUsage ? new ModApiUsage() : null;
 
         try (JarContext jctx = JarContext.forClasses(classes)) {
-            pipeline.transformJarClasses(jctx, classNames);
+            pipeline.transformJarClasses(jctx, classNames, usage);
+            if (usage != null) {
+                try {
+                    usage.logSummary(packageName);
+                } catch (RuntimeException ignored) {
+                    // Advisory summary must never affect mod loading.
+                }
+            }
 
             HashMap<String, byte[]> transformedClasses = new HashMap<>(classes.size());
             for (String className : classNames) {

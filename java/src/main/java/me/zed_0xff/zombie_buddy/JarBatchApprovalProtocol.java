@@ -39,6 +39,8 @@ public final class JarBatchApprovalProtocol {
         public final String modDisplayName;
         public final ZBSignature zbs;
         public final SteamBan steamBan;
+        /** True only when Workshop ban status and uploader identity were available. */
+        public final boolean steamStatusKnown;
 
         public Entry(
             String modId,
@@ -53,6 +55,26 @@ public final class JarBatchApprovalProtocol {
             ZBSignature zbs,
             SteamBan steamBan
         ) {
+            this(
+                modId, workshopItemId, jarAbsolutePath, infAbsolutePath, sha256, date,
+                decision, flags, modDisplayName, zbs, steamBan, true
+            );
+        }
+
+        public Entry(
+            String modId,
+            WorkshopItemID workshopItemId,
+            Path jarAbsolutePath,
+            Path infAbsolutePath,
+            String sha256,
+            Date date,
+            Boolean decision,
+            ModFlags flags,
+            String modDisplayName,
+            ZBSignature zbs,
+            SteamBan steamBan,
+            boolean steamStatusKnown
+        ) {
             this.modId = modId;
             this.workshopItemId = workshopItemId;
             this.jarAbsolutePath = jarAbsolutePath;
@@ -64,6 +86,12 @@ public final class JarBatchApprovalProtocol {
             this.modDisplayName = modDisplayName != null ? modDisplayName : "";
             this.zbs = zbs != null ? zbs : ZBSignature.none();
             this.steamBan = steamBan;
+            this.steamStatusKnown = steamStatusKnown;
+        }
+
+        /** Local mods have no Workshop lookup to perform; Workshop mods require known metadata. */
+        public boolean isSteamStatusKnown() {
+            return workshopItemId == null || steamStatusKnown;
         }
 
         public record SteamBan(String reason) {

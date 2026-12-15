@@ -317,8 +317,11 @@ pub fn request(
         env.push((key.into(), home_str.clone()));
     }
     #[cfg(windows)]
-    for key in ["SystemRoot", "windir"] {
-        env.push((key.into(), std::env::var(key)?));
+    {
+        env.push(("LOCALAPPDATA".into(), home_str.clone()));
+        for key in ["SystemRoot", "windir"] {
+            env.push((key.into(), std::env::var(key)?));
+        }
     }
     #[cfg(target_os = "macos")]
     let containment = {

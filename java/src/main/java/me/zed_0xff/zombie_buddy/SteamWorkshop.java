@@ -52,10 +52,19 @@ public final class SteamWorkshop {
         public BanInfo {
             reason = reason != null ? reason : "";
         }
+
+        public boolean statusKnown() {
+            return status != null;
+        }
     }
 
     /** Details for a Workshop item. */
-    public record ItemDetails(BanInfo ban, SteamID64 creatorSteamId64) {}
+    public record ItemDetails(BanInfo ban, SteamID64 creatorSteamId64) {
+        /** True only when both ban status and uploader identity were available. */
+        public boolean metadataKnown() {
+            return ban != null && ban.statusKnown() && creatorSteamId64 != null;
+        }
+    }
 
     /**
      * Returns unknown details for the requested Workshop IDs without any network access.

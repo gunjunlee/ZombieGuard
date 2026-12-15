@@ -44,6 +44,7 @@ class JarBatchApprovalProtocolTest {
         assertTrue(e1.zbs.valid());
         assertEquals(76561198043849998L, e1.zbs.authorSteamId().value());
         assertNull(e1.steamBan);
+        assertFalse(e1.isSteamStatusKnown());
 
         // Check second entry (no workshopItemId, no authorSteamId)
         JarBatchApprovalProtocol.Entry e2 = entries.get(1);
@@ -206,5 +207,59 @@ class JarBatchApprovalProtocolTest {
             }
             return new String(is.readAllBytes(), StandardCharsets.UTF_8);
         }
+    }
+
+    @Test
+    void steamStatusKnown_roundTripsAndLocalModsAreKnown() throws IOException {
+        List<JarBatchApprovalProtocol.Entry> entries = new ArrayList<>();
+        entries.add(new JarBatchApprovalProtocol.Entry(
+            "WorkshopUnknown",
+            new WorkshopItemID(1234567890L),
+            Path.of("/path/to/unknown.jar"),
+            Path.of("/path/to/mod.info"),
+            "hash-unknown",
+            new Date(1_777_000_000_000L),
+            null,
+            ModFlags.EMPTY,
+            "Workshop Unknown",
+            new JarBatchApprovalProtocol.Entry.ZBSignature(true, new SteamID64(76561198000000000L), ""),
+            null,
+            false
+        ));
+        entries.add(new JarBatchApprovalProtocol.Entry(
+            "WorkshopKnown",
+            new WorkshopItemID(1234567891L),
+            Path.of("/path/to/known.jar"),
+            Path.of("/path/to/mod.info"),
+            "hash-known",
+            new Date(1_777_000_000_000L),
+            null,
+            ModFlags.EMPTY,
+            "Workshop Known",
+            new JarBatchApprovalProtocol.Entry.ZBSignature(true, new SteamID64(76561198000000000L), ""),
+            null,
+            true
+        ));
+        entries.add(new JarBatchApprovalProtocol.Entry(
+            "LocalMod",
+            null,
+            Path.of("/path/to/local.jar"),
+            Path.of("/path/to/mod.info"),
+            "hash-local",
+            new Date(1_777_000_000_000L),
+            null,
+            ModFlags.EMPTY,
+            "Local Mod",
+            new JarBatchApprovalProtocol.Entry.ZBSignature(true, new SteamID64(76561198000000000L), ""),
+            null
+        ));
+
+        Path reqPath = tempDir.resolve("steam_status_request.json");
+        JarBatchApprovalProtocol.writeRequest(reqPath, entries);
+        List<JarBatchApprovalProtocol.Entry> parsed = JarBatchApprovalProtocol.readRequest(reqPath);
+
+        assertFalse(parsed.get(0).isSteamStatusKnown());
+        assertTrue(parsed.get(1).isSteamStatusKnown());
+        assertTrue(parsed.get(2).isSteamStatusKnown());
     }
 }

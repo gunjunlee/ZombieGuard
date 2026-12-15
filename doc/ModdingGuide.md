@@ -361,82 +361,25 @@ cp build/libs/YourMod.jar ~/Zomboid/mods/YourMod/[version]/media/java/
 
 ## Signing Your Mod (Optional)
 
-ZombieBuddy supports **ZBS signatures** - Ed25519 cryptographic signatures that verify mod authorship. When a signed mod is loaded, ZombieBuddy can verify that the JAR was signed by the author whose public key is published on their Steam profile.
+ZombieBuddy supports **ZBS signatures** - Ed25519 cryptographic signatures that verify mod authorship. This fork checks signatures offline using the bundled signed authors snapshot; see [Mod Signing](ModSigning.md) for the trust model and limitations.
 
-For the trust model and limitations of signing, see [Mod Signing](ModSigning.md).
+A signed mod consists of:
 
-**Why sign your mod?**
-- Users can verify the mod hasn't been tampered with
-- Auto-approval for trusted authors (users can mark your Steam ID as trusted)
-- Builds trust in the modding community
+- `YourMod.jar` - the mod JAR
+- `YourMod.jar.zbs` - the signature sidecar, containing `ZBS`, `SteamID64:<id>`, and `Signature:<128 hex>`
 
-### Setup (one-time)
+The signer's public key must be present in the bundled signed authors snapshot. There is no runtime key fetch and no bundled Gradle signing task in this fork; if your key is not in the snapshot, signature verification cannot succeed. Unsigned mods remain subject to approval policy.
 
-1. Generate an Ed25519 private key (use homebrew openssl on macOS):
-
-```bash
-openssl genpkey -algorithm ed25519 -outform DER -out ~/.signing/ed25519-private.der
-```
-
-2. Add your credentials to `~/.gradle/gradle.properties`:
-
-```properties
-zbsSteamID64=76561198012345678
-zbsPrivateKeyFile=/Users/you/.signing/ed25519-private.der
-```
-
-### Using the Gradle plugin
-
-Add to your `settings.gradle`:
-
-```groovy
-includeBuild '/path/to/zb-gradle-plugin'
-// Or after the plugin is published to Gradle Plugin Portal:
-// (no includeBuild needed)
-```
-
-Add to your `build.gradle`:
-
-```groovy
-plugins {
-    id 'java'
-    id 'io.github.zed-0xff.zb-gradle-plugin' version '1.0.0'
-}
-
-zbSigning {
-    jarTask = 'jar'  // or 'shadowJar' for fat JARs
-}
-```
-
-### Build and sign
-
-```bash
-gradle build
-```
-
-Output:
-
-```
-> Task :signJarZBS
-Add to Steam profile: JavaModZBS:cafebabe0123456789abcdef0123456789abcdef0123456789abcdef01234567
-
-BUILD SUCCESSFUL in 1s
-```
-
-Add the `JavaModZBS:...` string to your Steam profile summary (one-time setup). This publishes your public key so users can verify your signatures.
-
-**Files produced:**
-- `YourMod.jar` - The mod JAR
-- `YourMod.jar.zbs` - The signature file (distribute alongside the JAR)
+Keep your private key local and out of the repository. Sign the final JAR, regenerate the `.zbs` sidecar after every rebuild, and distribute it next to the JAR.
 
 ---
 
 ## Testing
 
-1. Ensure ZombieBuddy is installed and configured (see [Installation Guide](Installation.md))
+1. Launch Project Zomboid through the SZB launcher (see [Running this fork](Installation.md))
 2. Enable your mod in the Project Zomboid mod manager
-3. Launch the game and check the console for your mod's output
-4. Use `verbosity=2` in launch options for detailed patch logging
+3. Check the console for your mod's output
+4. Use the launcher's verbosity setting for detailed patch logging
 
 ---
 

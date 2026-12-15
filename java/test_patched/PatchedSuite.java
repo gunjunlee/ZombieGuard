@@ -33,7 +33,7 @@ public final class PatchedSuite {
         var out = new PrintWriter(System.out, true);
         summary.printTo(out);
         summary.printFailuresTo(out);
-        if (summary.getTestsSucceededCount() < 40 || summary.getTotalFailureCount() > 0
+        if (summary.getTestsFoundCount() < 48 || summary.getTestsSucceededCount() < 40 || summary.getTotalFailureCount() > 0
                 || !unexpected.isEmpty() || summary.getTestsSkippedCount() > 0) System.exit(1);
     }
 }

@@ -36,6 +36,15 @@ public final class TinyfdModApprovalFrontend implements ModApprovalFrontend {
     }
 
     private static Boolean promptForEntry(JarBatchApprovalProtocol.Entry e) {
+        if (e.steamBan != null) {
+            String reason = !Utils.isBlank(e.steamBan.reason()) ? "\n\n" + e.steamBan.reason() : "";
+            tinyfdYesNo(
+                "Steam Workshop mod is banned — this Java mod cannot be loaded."
+                    + reason
+                    + "\n\nIt will be denied."
+            );
+            return false;
+        }
         if (e.zbs.invalid()) {
             String note = !Utils.isBlank(e.zbs.notice())
                 ? e.zbs.notice()
@@ -59,6 +68,7 @@ public final class TinyfdModApprovalFrontend implements ModApprovalFrontend {
         Boolean allow = tinyfdYesNo(
             "Allow Java mod to load?\n\n"
                 + zbsLine
+                + "Steam ban status: " + steamStatus(e) + "\n\n"
                 + "Mod: " + e.modId + "\n\n"
                 + "JAR: " + e.jarAbsolutePath + "\n\n"
                 + "Modified: " + modified + "\n\n"
@@ -79,6 +89,16 @@ public final class TinyfdModApprovalFrontend implements ModApprovalFrontend {
             return "invalid";
         }
         return "unsigned";
+    }
+
+    private static String steamStatus(JarBatchApprovalProtocol.Entry e) {
+        if (e.steamBan != null) {
+            return "banned" + (!Utils.isBlank(e.steamBan.reason()) ? " (" + e.steamBan.reason() + ")" : "");
+        }
+        if (e.workshopItemId != null && !e.isSteamStatusKnown()) {
+            return "unknown (offline)";
+        }
+        return "not banned";
     }
 
     private static String formatDate(Date date) {
