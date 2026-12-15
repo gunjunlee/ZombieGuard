@@ -347,7 +347,8 @@ public class Loader {
                     removeTrustedAuthor(entry.zbs.authorSteamId());
                 }
             }
-            if (entry.flags.has(MF_PRELOAD) && !Utils.isBlank(entry.modId) && !Utils.isBlank(entry.infAbsolutePath) && !Utils.isBlank(entry.jarAbsolutePath)) {
+            if (entry.flags.hasAll(MF_PRELOAD, MF_PERSIST) && !Utils.isBlank(entry.modId)
+                    && !Utils.isBlank(entry.infAbsolutePath) && !Utils.isBlank(entry.jarAbsolutePath)) {
                 if (allow) {
                     PreloadMods.add(entry.modId, entry.infAbsolutePath, entry.jarAbsolutePath);
                 } else {
@@ -433,6 +434,16 @@ public class Loader {
         }
     }
 
+    static JarDecisionTable loadPreloadApprovalTable() {
+        return buildJarDecisionTable(ModApprovalsStore.load().mods);
+    }
+
+    /** Signed preloads require an explicit decision on these exact bytes. */
+    static boolean isPreloadAllowed(ZBSVerifier.CheckResult zbsResult, JarDecisionTable approvals, String jarHash) {
+        return zbsResult != null && zbsResult.flags().hasAll(MF_VALID, MF_SIGNED)
+            && approvals != null && Boolean.TRUE.equals(lookupJarDecision(approvals, jarHash));
+    }
+
     static void preloadMods() {
         if (g_config.preload_mods().isEmpty()) {
             return;
@@ -473,8 +484,9 @@ public class Loader {
         if (entries.isEmpty()) return;
 
         ZBSContext zbsCtx = loadZBSContext(entries.stream().map(entry -> entry.workshopItemId()).toList());
+        JarDecisionTable approvals = loadPreloadApprovalTable();
 
-        // Second pass: ZBS check and load
+        // Second pass: signed ZBS check, explicit SHA approval, then load
         for (PreloadEntry entry : entries) {
             ZBSVerifier.CheckResult zbsResult = zbsCheck(entry.canJarPath(), entry.hash(), entry.workshopItemId(), zbsCtx);
             if (zbsBlocked(zbsResult)) {
@@ -482,7 +494,16 @@ public class Loader {
                 PreloadMods.remove(entry.id());
                 continue;
             }
-            loadJar(entry.canJarPath(), entry.javaPkgName(), entry.hash(), Phase.PREMAIN);
+            if (!isPreloadAllowed(zbsResult, approvals, entry.hash())) {
+                Logger.warn("Preload pkg '" + entry.javaPkgName() + "': explicit SHA-256 approval required for signed preload; skipping.");
+                PreloadMods.remove(entry.id());
+                continue;
+            }
+            if (!loadJar(entry.canJarPath(), entry.javaPkgName(), entry.hash(), Phase.PREMAIN)) {
+                Logger.warn("Preload pkg '" + entry.javaPkgName() + "': JAR changed or failed to load; skipping.");
+                PreloadMods.remove(entry.id());
+                continue;
+            }
             g_jarLoadStatus.put(entry.canJarPath(), new JavaModLoadState(
                         entry.id(),
                         entry.canJarPath(),
@@ -574,7 +595,7 @@ public class Loader {
                         ? Pipeline.transformPatchJar(jarBytes, packageName)
                         : Pipeline.transformPatchJar(cacheKey, packageName);
                 modLoader = shouldMergePatchJar(cacheKey, jarBytes)
-                        ? ModJarInjector.injectMerged(transformed)
+                        ? ModJarInjector.injectMerged(transformed, jarBytes == null ? cacheKey : null, packageName)
                         : ModJarInjector.inject(transformed);
                 g_mod_loaders.put(cacheKey, modLoader);
                 g_transformed_jars.put(cacheKey, transformed);
@@ -690,6 +711,7 @@ public class Loader {
     }
 
     public static void loadMods(List<String> mods) {
+        if (Agent.arguments.containsKey("mod_catalog")) ModCatalog.prepare(mods);
         ArrayList<JavaModInfo> jModInfos = new ArrayList<>();
         ArrayList<String> jModIds = new ArrayList<>();
         HashSet<String> processedIds = new HashSet<>();
@@ -860,14 +882,11 @@ public class Loader {
                     // so the user sees their earlier choices pre-filled in the dialog.
                     decision = g_sessionJarDecisions.get(ctx.hash);
                 }
-                if (!g_forceApprovalDialog && !ctx.steamBanned && ctx.steamStatusKnown
+                if (decision == null && !jModInfo.javaPreload() && !g_forceApprovalDialog
+                        && !ctx.steamBanned && ctx.steamStatusKnown
                         && zbs.valid() && isAuthorTrusted(authorID)) {
-                    // Auto-approve for this session only — trusted-author approvals are not persisted
-                    // because the trust comes from the author record, not the specific JAR hash.
+                    // Author trust is session-only. Never schedule a preload from it.
                     approvals.put(ctx.hash, Boolean.TRUE);
-                    if (jModInfo.javaPreload() && PreloadMods.hasManifestPreload(ctx.jarPath)) {
-                        PreloadMods.add(ctx.modId, jModInfo.infPath(), ctx.jarPath);
-                    }
                     continue;
                 }
                 if (!g_forceApprovalDialog && !ctx.steamBanned) {

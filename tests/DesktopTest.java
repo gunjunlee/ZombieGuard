@@ -1,0 +1,105 @@
+import java.awt.*;
+import java.awt.event.WindowEvent;
+import java.nio.file.*;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.*;
+import java.util.function.Predicate;
+import javax.swing.*;
+
+/** Runs on a real desktop or Xvfb, with no Steam installation or user files. */
+public final class DesktopTest {
+    static Launcher app;
+
+    static <T> T find(Container parent, Class<T> type, Predicate<T> accept) {
+        for (Component c : parent.getComponents()) {
+            if (type.isInstance(c) && accept.test(type.cast(c))) return type.cast(c);
+            if (c instanceof Container group) {
+                T match = find(group, type, accept);
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+
+    static void apply() {
+        find(app.frame, JButton.class, b -> "Apply".equals(b.getText())).doClick();
+    }
+
+    static void test(Path home, String child) throws Exception {
+        if (!Launcher.CONFIG.startsWith(home)) throw new AssertionError("expected temporary home");
+        Path library = home.resolve("steamapps");
+        Files.createDirectories(library.resolve("common"));
+        Path mod = Files.createDirectories(library.resolve("workshop/content/108600/123/mods/Test Mod"));
+        Files.createDirectories(library.resolve("workshop/content/108600/456/mods/Another"));
+        app = new Launcher(child, library, "27379912", Launcher.Options.read(Launcher.CONFIG), false);
+        if (!app.play.isShowing() || app.play.getWidth() < 100 || app.play.getHeight() < 20)
+            throw new AssertionError("Play not visible");
+        app.settings.doClick();
+        find(app.frame, JSlider.class, s -> true).setValue(13);
+        var unsigned = find(app.frame, JCheckBox.class, b -> "Allow unsigned Java mods".equals(b.getText()));
+        if (!unsigned.isShowing() || unsigned.isSelected()) throw new AssertionError("unsigned default");
+        unsigned.doClick();
+        apply();
+        app.mods.doClick();
+        JTextField search = find(app.frame, JTextField.class, t -> true);
+        search.setText("123");
+        var list = find(app.frame, Launcher.Picker.class, p -> true);
+        if (list.getModel().getSize() != 1) throw new AssertionError("mod search");
+        search.postActionEvent();
+        apply();
+        var saved = Launcher.Options.read(Launcher.CONFIG);
+        if (saved.memory() != 13 || !saved.allowUnsignedMods() || !saved.selected().equals(List.of(mod)))
+            throw new AssertionError("settings did not persist");
+        app.frame.dispose();
+        app = new Launcher(child, library, "27379912", saved, false);
+        app.play.doClick();
+    }
+
+    static <T> T ui(Callable<T> work) throws Exception {
+        var task = new FutureTask<>(work);
+        SwingUtilities.invokeAndWait(task);
+        return task.get();
+    }
+
+    public static void main(String[] args) throws Exception {
+        // Bound modal errors and avoid leaving a child waiting on stdin.
+        Thread.ofPlatform().daemon().start(() -> {
+            try { Thread.sleep(30000); } catch (InterruptedException e) { return; }
+            System.err.println("Desktop test timed out");
+            System.exit(1);
+        });
+        Locale.setDefault(Locale.ENGLISH);
+        Path home = Files.createTempDirectory(Path.of(args[1]), "desktop test ").toRealPath();
+        System.setProperty("user.home", home.toString());
+        try {
+            ui(() -> { test(home, args[0]); return null; });
+            Process child = null;
+            for (int i = 0; i < 150 && child == null; i++) {
+                Thread.sleep(40);
+                child = ui(() -> app.session);
+            }
+            if (child == null || !child.isAlive()) throw new AssertionError("Play did not start child");
+            child.getOutputStream().close();
+            if (!child.waitFor(5, TimeUnit.SECONDS) || child.exitValue() != 0)
+                throw new AssertionError("child arguments or stop signal");
+            for (int i = 0; i < 150; i++) {
+                if (ui(() -> app.session == null && app.play.isEnabled() && app.settings.isEnabled())) {
+                    // Exercise the actual close button. dispose() alone leaves JVM shutdown to AWT.
+                    ui(() -> {
+                        if (app.frame.getDefaultCloseOperation() != JFrame.EXIT_ON_CLOSE)
+                            throw new AssertionError("launcher close still disabled");
+                        System.out.println("PASS desktop window, settings, mod search, restart, Play and child exit");
+                        app.frame.dispatchEvent(new WindowEvent(app.frame, WindowEvent.WINDOW_CLOSING));
+                        return null;
+                    });
+                    throw new AssertionError("launcher did not exit on close");
+                }
+                Thread.sleep(40);
+            }
+            throw new AssertionError("launcher did not return to idle");
+        } finally {
+            SwingUtilities.invokeAndWait(() -> { if (app != null) app.frame.dispose(); });
+        }
+    }
+}

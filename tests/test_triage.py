@@ -108,6 +108,13 @@ class TriageTests(unittest.TestCase):
             ],
         )
 
+    def test_platform_check_never_triggers_repairs(self):
+        raw = payload(job("Build and deterministic tests (windows-latest)", "failure",
+                          [step("Check game discovery and notices")]))
+        lines, repair = triage_mod.triage(raw)
+        self.assertFalse(repair)
+        self.assertIn("platform check failure", lines[0])
+
     def test_format_and_unknown_steps_do_not_qualify(self):
         lines, repair = triage_mod.triage(
             payload(job("Build and deterministic tests (ubuntu-latest)", "failure", [step("Format")]))

@@ -49,8 +49,11 @@ def make_root():
 
 APPLE_PASS_LOG = """\
 [MooGLLoader] opengl=/mods/MooGL/libs/libmoogl.dylib (set org.lwjgl.opengl.libname) glfw=/mods/MooGL/libs/libglfw.dylib (set org.lwjgl.glfw.libname)
+[ZB] class com.fulcrologic.moogl.PreMain: method premain() invoked successfully
 LOG  : General      f:0> GraphicsCard: Apple Apple M4 Pro
 LOG  : General      f:0> OpenGL version: 4.6.0 Compatibility Profile MooGL
+LOG  : General      f:0> [Viewpoint] loaded
+LOG  : General      f:0> [ZB] class viewpoint.Main: method main() invoked successfully
 LOG  : Mod          f:0> loading Viewpoint
 LOG  : Lua          f:0> ZBSPEC_RESULT 3/0/0/sp
 """
@@ -58,6 +61,8 @@ LOG  : Lua          f:0> ZBSPEC_RESULT 3/0/0/sp
 LINUX_PASS_LOG = """\
 LOG  : General      f:0> GraphicsCard: Test GPU
 LOG  : General      f:0> OpenGL version: 4.3.0 Compatibility Profile
+LOG  : General      f:0> [Viewpoint] loaded
+LOG  : General      f:0> [ZB] class viewpoint.Main: method main() invoked successfully
 LOG  : Mod          f:0> loading Viewpoint
 LOG  : Lua          f:0> ZBSPEC_RESULT 3/0/0/sp
 """
@@ -149,6 +154,62 @@ class ViewpointInitTests(unittest.TestCase):
                     runner=lambda *a, p=proc, **k: p,
                 )
                 self.assertEqual(code, 1)
+
+    def test_missing_or_non_logged_viewpoint_loaded_marker_rejected(self):
+        missing = APPLE_PASS_LOG.replace("LOG  : General      f:0> [Viewpoint] loaded\n", "")
+        self.assertEqual(vp.evaluate(0, missing, apple_silicon=True), 1)
+        wrong_prefix = APPLE_PASS_LOG.replace(
+            "LOG  : General      f:0> [Viewpoint] loaded",
+            "[Viewpoint] loaded",
+        )
+        self.assertEqual(vp.evaluate(0, wrong_prefix, apple_silicon=True), 1)
+
+    def test_rejects_jvm_and_loader_failures_even_with_all_markers(self):
+        failures = [
+            "LOG  : General      f:0> class viewpoint.Main: error invoking main(): java.lang.UnsatisfiedLinkError: org.lwjgl.system.windows.WinBase.nGetModuleHandle",
+            "LOG  : General      f:0> Caused by: java.lang.ExceptionInInitializerError: Exception java.lang.IllegalStateException: no /viewpoint/build.properties in the mod's JAR [in thread \"main\"]",
+            "[MooGLLoader] no expected dylib hashes in the loader jar; not setting anything",
+            "MGL GL Error in tex_buffer_impl: 0x505",
+            "MGL: buffer texture binding table exhausted",
+            "[MooGLLoader] cannot resolve loader jar location: java.lang.NullPointerException: Cannot invoke \"java.security.CodeSource.getLocation()\"",
+            "LOG  : General      f:0> [Viewpoint] addons: the addon system could not start, no addon will run: java.lang.NoClassDefFoundError: Could not initialize class viewpoint.platform.Build",
+            "java.lang.UnsatisfiedLinkError: org.lwjgl.system.windows.WinBase.nGetModuleHandle",
+            "LOG  : General      f:0> [ZB] Failed to transform/load patch jar Viewpoint.jar: broken",
+            "LOG  : General      f:0> [ZB] trying to load viewpoint.Main: null",
+        ]
+        for failure in failures:
+            with self.subTest(failure=failure):
+                self.assertEqual(
+                    vp.evaluate(0, APPLE_PASS_LOG + failure + "\n", apple_silicon=True),
+                    1,
+                )
+
+    def test_completion_markers_must_appear_exactly_once(self):
+        main = vp.VIEWPOINT_MAIN_SUCCESS
+        premain = vp.MOOGL_PREMAIN_SUCCESS
+        cases = [
+            (APPLE_PASS_LOG.replace(main + "\n", ""), True),
+            (APPLE_PASS_LOG.replace(main + "\n", main + "\n" + main + "\n"), True),
+            (APPLE_PASS_LOG.replace(premain + "\n", ""), True),
+            (APPLE_PASS_LOG.replace(premain + "\n", premain + "\n" + premain + "\n"), True),
+            (LINUX_PASS_LOG.replace(main + "\n", ""), False),
+            (LINUX_PASS_LOG.replace(main + "\n", main + "\n" + main + "\n"), False),
+        ]
+        for log, apple in cases:
+            with self.subTest(apple=apple, log=log):
+                self.assertEqual(vp.evaluate(0, log, apple_silicon=apple), 1)
+
+    def test_rejects_viewpoint_lua_stack_failure(self):
+        failures = [
+            "ERROR: General      f:0> Lua((MOD:Viewpoint)).start> Exception thrown",
+            "\tLua((MOD:Viewpoint)).start(Viewpoint_Build.lua:241)",
+        ]
+        for failure in failures:
+            with self.subTest(failure=failure):
+                self.assertEqual(
+                    vp.evaluate(0, APPLE_PASS_LOG + failure + "\n", apple_silicon=True),
+                    1,
+                )
 
     def test_software_renderer_rejected(self):
         log = APPLE_PASS_LOG.replace("Apple Apple M4 Pro", "llvmpipe")

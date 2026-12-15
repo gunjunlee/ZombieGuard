@@ -3,20 +3,61 @@ package me.zed_0xff.zombie_buddy;
 import me.zed_0xff.zombie_buddy.transformers.TransformedJar;
 import net.bytebuddy.dynamic.loading.ClassInjector;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
 
+import java.io.IOException;
+import java.lang.instrument.Instrumentation;
+import java.lang.reflect.Proxy;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
+import java.util.jar.JarOutputStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class ModJarInjectorTest {
+    @TempDir
+    Path tempDir;
+
+    private static Instrumentation recordingInstrumentation(List<String> appended) {
+        return (Instrumentation) Proxy.newProxyInstance(Instrumentation.class.getClassLoader(),
+                new Class<?>[] { Instrumentation.class }, (proxy, method, args) -> {
+                    if (method.getName().equals("appendToSystemClassLoaderSearch")) {
+                        JarFile file = (JarFile) args[0];
+                        var entries = file.entries();
+                        while (entries.hasMoreElements()) appended.add(entries.nextElement().getName());
+                        return null;
+                    }
+                    if (method.getName().equals("appendToBootstrapClassLoaderSearch")) {
+                        throw new AssertionError("unexpected bootstrap append");
+                    }
+                    if (method.getName().equals("toString")) return "recording-instrumentation";
+                    if (method.getName().equals("hashCode")) return System.identityHashCode(proxy);
+                    if (method.getName().equals("equals")) return proxy == args[0];
+                    Class<?> type = method.getReturnType();
+                    if (type == boolean.class) return false;
+                    if (type == byte.class) return (byte) 0;
+                    if (type == short.class) return (short) 0;
+                    if (type == int.class) return 0;
+                    if (type == long.class) return 0L;
+                    if (type == float.class) return 0f;
+                    if (type == double.class) return 0d;
+                    if (type == char.class) return '\0';
+                    return null;
+                });
+    }
     private static byte[] classBytes(String name, int access, String superName, String... interfaces) {
         ClassWriter cw = new ClassWriter(0);
         String[] internalInterfaces = new String[interfaces.length];
@@ -63,7 +104,7 @@ class ModJarInjectorTest {
     }
 
     @Test
-    void injectMergedDefinesSubtypeHashedBeforeSupertype() {
+    void injectMergedDefinesSubtypeHashedBeforeSupertype() throws Exception {
         // injectMerged collects the classes in a HashMap, so pick names whose hash order puts the
         // implementation first: unordered, it would be defined before its interface.
         String impl = null;
@@ -84,8 +125,95 @@ class ModJarInjectorTest {
         classes.put(impl, classBytes(impl, Opcodes.ACC_PUBLIC, "java.lang.Object", api));
         TransformedJar jar = new TransformedJar(classes, Map.of(), List.of(), null, null);
 
-        ClassLoader loader = ModJarInjector.injectMerged(jar);
+        ClassLoader loader = ModJarInjector.injectMerged(jar, null, "zbtest.merged");
         String implName = impl;
         assertDoesNotThrow(() -> Class.forName(implName, false, loader));
+    }
+
+    @Test
+    void injectMergedSetsCanonicalCodeSourceForDefinedClasses() throws Exception {
+        Path source = tempDir.resolve("canonical-source.jar");
+        try (var jarOut = new JarOutputStream(Files.newOutputStream(source))) {
+            jarOut.putNextEntry(new JarEntry("META-INF/MANIFEST.MF"));
+            jarOut.closeEntry();
+        }
+        Map<String, byte[]> classes = new LinkedHashMap<>();
+        classes.put("zbtest.merged.codesrc.One", classBytes("zbtest.merged.codesrc.One", Opcodes.ACC_PUBLIC, "java.lang.Object"));
+        classes.put("zbtest.merged.codesrc.Two", classBytes("zbtest.merged.codesrc.Two", Opcodes.ACC_PUBLIC, "java.lang.Object"));
+        TransformedJar jar = new TransformedJar(classes, Map.of(), List.of(), null, null);
+
+        ClassLoader loader = ModJarInjector.injectMerged(jar, source, "zbtest.merged.codesrc");
+        URL expected = source.toRealPath().toUri().toURL();
+        for (String name : classes.keySet()) {
+            Class<?> defined = Class.forName(name, false, loader);
+            var codeSource = defined.getProtectionDomain().getCodeSource();
+            assertNotNull(codeSource, name);
+            assertEquals(expected, codeSource.getLocation(), name);
+        }
+    }
+
+    @Test
+    void injectMergedAppendsOnlyPackageDataResources() throws Exception {
+        Path source = tempDir.resolve("resource-source.jar");
+        Files.createFile(source);
+        Map<String, byte[]> classes = Map.of(
+                "zbtest.merged.resources.Probe", classBytes("zbtest.merged.resources.Probe",
+                        Opcodes.ACC_PUBLIC, "java.lang.Object"));
+        Map<String, byte[]> resources = new LinkedHashMap<>();
+        resources.put("zbtest/merged/resources/data.txt", new byte[] { 1 });
+        resources.put("zbtest/merged/resources/nested/config.properties", new byte[] { 2 });
+        resources.put("zbtest/merged/resources/Hidden.class", new byte[] { 3 });
+        resources.put("META-INF/MANIFEST.MF", new byte[] { 4 });
+        resources.put("META-INF/services/example.Service", new byte[] { 5 });
+        resources.put("zbtest/merged/resources/../escape.txt", new byte[] { 6 });
+        resources.put("zbtest/merged/resources\\bad.txt", new byte[] { 7 });
+        resources.put("other/pkg/data.txt", new byte[] { 8 });
+        resources.put("resources-hashes.properties", new byte[] { 9 });
+        resources.put("unrelated-hashes.properties", new byte[] { 10 });
+        resources.put("zbtest/merged/resources/Hidden.CLASS", new byte[] { 11 });
+        TransformedJar jar = new TransformedJar(classes, resources, List.of(), null, null);
+        List<String> appended = new ArrayList<>();
+        Instrumentation previous = Loader.g_instrumentation;
+        Loader.g_instrumentation = recordingInstrumentation(appended);
+        try {
+            ClassLoader loader = ModJarInjector.injectMerged(jar, source, "zbtest.merged.resources");
+            assertNotNull(loader.loadClass("zbtest.merged.resources.Probe"));
+        } finally {
+            Loader.g_instrumentation = previous;
+        }
+
+        Set<String> expected = Set.of(
+                "resources-hashes.properties",
+                "zbtest/merged/resources/data.txt",
+                "zbtest/merged/resources/nested/config.properties");
+        assertEquals(expected, new HashSet<>(appended));
+        assertEquals(expected.size(), appended.size(), "duplicate resource entries");
+        assertTrue(appended.stream().noneMatch(name -> name.endsWith(".class")));
+        assertTrue(appended.stream().noneMatch(name -> name.startsWith("META-INF/")));
+        assertTrue(appended.stream().noneMatch(name -> name.contains("..") || name.contains("\\")));
+        assertTrue(appended.stream().allMatch(name -> name.startsWith("zbtest/merged/resources/")
+                || name.equals("resources-hashes.properties")));
+    }
+
+    @Test
+    void injectMergedMissingInstrumentationRejectsResourcesBeforeDefiningClasses() throws Exception {
+        Path source = tempDir.resolve("no-instrumentation-source.jar");
+        Files.createFile(source);
+        String className = "zbtest.merged.noinstrument.Probe";
+        TransformedJar jar = new TransformedJar(
+                Map.of(className, classBytes(className, Opcodes.ACC_PUBLIC, "java.lang.Object")),
+                Map.of("zbtest/merged/noinstrument/data.txt", new byte[] { 1 }),
+                List.of(), null, null);
+        Instrumentation previous = Loader.g_instrumentation;
+        Loader.g_instrumentation = null;
+        try {
+            assertThrows(IOException.class,
+                    () -> ModJarInjector.injectMerged(jar, source, "zbtest.merged.noinstrument"));
+            assertThrows(ClassNotFoundException.class,
+                    () -> Class.forName(className, false, ModJarInjector.class.getClassLoader()));
+        } finally {
+            Loader.g_instrumentation = previous;
+        }
+        assertSame(previous, Loader.g_instrumentation);
     }
 }

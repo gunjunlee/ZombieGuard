@@ -20,9 +20,9 @@ public final class SandboxGuard {
                 || !Files.isReadable(home.resolve("in.txt"))
                 || Files.isReadable(home.resolveSibling("secret2.txt"))
                 || Files.isWritable(home.resolveSibling("readonly"))) {
-            System.err.println("[ZombieBuddy] Start with szb-launch. Sandbox checks failed.");
+            System.err.println("[ZombieGuard] Close the game and start it from ZombieGuard. The safety check failed.");
             Runtime.getRuntime().halt(70);
         }
-        System.out.println("[ZombieBuddy] SandboxGuard passed (" + backend + ")");
+        System.out.println("[ZombieGuard] SandboxGuard passed (" + backend + ")");
     }
 }

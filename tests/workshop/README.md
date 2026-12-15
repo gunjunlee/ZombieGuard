@@ -5,7 +5,7 @@ Two independent SteamCMD downloads from the official Workshop yielded the same [
 | Workshop item | JAR signatures verified | Observations |
 | --- | ---: | --- |
 | [Project Viewpoint](https://steamcommunity.com/sharedfiles/filedetails/?id=3809306528) 0.1.7.1 | 1/1 | Build 42.22–42.23, ZombieBuddy ≥2.3.0. Process references occur in Java version and GPU diagnostics. HTTP access occurs in the add-on downloader. File access includes settings, caches and a launcher configuration update path. Add-on code defines classes. |
-| [MooGL](https://steamcommunity.com/sharedfiles/filedetails/?id=3854597699) 0.7.0 | 1/1 | Requires preload and two native libraries. The sidecar covers the loader JAR. Native libraries require separate review. |
+| [MooGL](https://steamcommunity.com/sharedfiles/filedetails/?id=3854597699) 0.7.0 | 1/1 | Requires preload and two native libraries. The sidecar covers the loader JAR. Both arm64 libraries have ad hoc code signatures with no Team ID. Verify the libraries separately. |
 | [Zed’s Better FPS](https://steamcommunity.com/sharedfiles/filedetails/?id=3622986450) | 7/7 | Includes several game and loader versions. Class loading indicators require context. |
 | [ZBLuaPerfMon](https://steamcommunity.com/sharedfiles/filedetails/?id=3684572876) | 2/2 | Class references include compiler-generated bootstrap methods. Logging uses file APIs. |
 | [Exhume 41](https://steamcommunity.com/sharedfiles/filedetails/?id=3718604798) | 2/2 | Preload required. Also declares ZModUnbork. |
@@ -16,7 +16,7 @@ Two independent SteamCMD downloads from the official Workshop yielded the same [
 
 The audit binds Ed25519 signatures to JAR hashes and recorded Workshop uploader IDs. Keys were compared with the [Viewpoint](https://steamcommunity.com/profiles/76561198033634624) and [MooGL](https://steamcommunity.com/profiles/76561198022059721) publisher profiles and the bundled Zed key. The audit grants no approvals. An unsigned JAR gets no identity credit. A valid signature does not cover unrelated Lua or native files.
 
-Viewpoint.jar SHA-256 is `912c196630a3d881f75aa393a211ee0b70637f5336aaa4cb023ca1338cddf3fa`. Its 41 Lua targets did not trigger these rules. Its JAR includes 6,304 class entries. Repeated MethodHandles references appear in compiler-generated code. The URL connection, process creation and dynamic class definition references merit independent review. Network denial, read-only game files and process restrictions can prevent features. No external mod was run, and no rendering, security certification or gameplay result is implied.
+Viewpoint.jar SHA-256 is `912c196630a3d881f75aa393a211ee0b70637f5336aaa4cb023ca1338cddf3fa`. Its 41 Lua targets did not trigger these rules. Its JAR includes 6,304 class entries. Repeated MethodHandles references appear in compiler-generated code. The URL connection, process creation and dynamic class definition references merit independent review. Network denial, read-only game files and process restrictions can prevent features. This audit never executes mod code. See the separate [licensed game test](../viewpoint/README.md) for runtime results.
 
 ## Java compatibility
 

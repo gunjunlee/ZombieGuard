@@ -1,4 +1,5 @@
 //! The probe and the JVM use the same request. Only command and timeout differ.
+use crate::multiplayer::Session;
 use crate::probe::{ProbeOptions, ProbeReport};
 use anyhow::{Context, Result, bail, ensure};
 use mxc_sdk::v1::policy::{
@@ -101,6 +102,7 @@ fn profile(
     writable: &[PathBuf],
     executables: &[PathBuf],
     gui: bool,
+    session: Option<&Session>,
 ) -> String {
     use std::fmt::Write as _;
     let mut p = String::new();
@@ -176,8 +178,10 @@ fn profile(
         for name in [
             "com.apple.windowserver.active",
             "com.apple.windowserver.session",
+            "com.apple.CARenderServer", // A GLFW window can otherwise stay 0x0 in WindowServer.
             "com.apple.coreservices.launchservicesd",
             "com.apple.windowmanager.server",
+            "com.apple.dock.server", // Miniaturize and restore the game window.
             "com.apple.dock.fullscreen",
             "com.apple.fonts",
             "com.apple.FontObjectsServer",
@@ -206,7 +210,8 @@ fn profile(
         p.push_str(
             "(allow ipc-posix-shm-read-data ipc-posix-shm-write-data ipc-posix-shm-write-create)\n",
         );
-        // GPU user clients (not HID input).
+        // OpenGL on Metal needs a drawable framebuffer for glValidateProgram.
+        p.push_str("(allow iokit-open (iokit-user-client-class \"IOGPUSurfaceMTL\"))\n");
         p.push_str("(allow iokit-open (iokit-user-client-class \"IOGPUGLDrawableUserClient\") (iokit-user-client-class \"AGXDeviceUserClient\") (iokit-user-client-class \"AGXSharedUserClient\") (iokit-user-client-class \"IOSurfaceRootUserClient\") (iokit-user-client-class \"IOAccelerator\") (iokit-user-client-class \"IOAccelSharedUserClient\") (iokit-user-client-class \"IOAccelContext2\"))\n");
         p.push_str("(allow user-preference-read (preference-domain \"net.java.openjdk.java\" \"com.apple.java.util.prefs\" \"com.apple.HIToolbox\"))\n");
     }
@@ -229,6 +234,19 @@ fn profile(
     p.push_str(
         "(deny network*)\n(deny mach-lookup (global-name-prefix \"com.apple.pasteboard.\"))\n",
     );
+    if let Some(mp) = session {
+        let port = mp.client_port;
+        let relay = mp.relay_port();
+        // No external destinations. RakNet self-tests locally, then uses the relay.
+        let _ = writeln!(
+            p,
+            "(allow network-bind network-inbound (local udp \"localhost:{port}\"))"
+        );
+        let _ = writeln!(
+            p,
+            "(allow network-outbound (remote udp \"localhost:{port}\") (remote udp \"localhost:{relay}\"))"
+        );
+    }
     p
 }
 
@@ -247,6 +265,29 @@ pub fn utf8(path: &Path) -> Result<String> {
         return Ok(dos.into());
     }
     Ok(value.into())
+}
+
+/// Windows java.exe resolves its runtime and arguments through narrow strings.
+/// Use an ASCII spelling only if the OS confirms it names the exact same file.
+pub fn jvm_path(path: &Path) -> Result<String> {
+    let value = utf8(path)?;
+    #[cfg(windows)]
+    if !value.is_ascii() {
+        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+        let wide: Vec<_> = value.encode_utf16().chain([0]).collect();
+        let mut buf = vec![0_u16; 32768];
+        // SAFETY: wide is NUL-terminated and buf holds the specified number of UTF-16 units.
+        let n = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) }
+            as usize;
+        ensure!(n > 0 && n < buf.len(), "Windows JVM path unavailable");
+        let short = String::from_utf16(&buf[..n])?;
+        ensure!(
+            short.is_ascii() && Path::new(&short).canonicalize()? == path.canonicalize()?,
+            "Windows JVM requires an unambiguous ASCII path"
+        );
+        return Ok(short);
+    }
+    Ok(value)
 }
 
 fn probe_command(probe_exe: &Path, opts: &ProbeOptions) -> Result<String> {
@@ -299,6 +340,8 @@ pub struct GameAccess<'a> {
     pub readonly: &'a [PathBuf],
     pub cwd: &'a Path,
     pub gui: bool,
+    pub profile: Option<&'a crate::play::Profile>,
+    pub session: Option<&'a Session>,
 }
 
 pub fn request(
@@ -318,15 +361,37 @@ pub fn request(
         }
         readonly.extend_from_slice(g.readonly);
     }
+    let mut writable = vec![home.clone()];
+    if let Some(data) = game.and_then(|g| g.profile) {
+        writable.extend_from_slice(&data.writable);
+    }
     let gui = game.is_some_and(|g| g.gui);
+    // Windows java.exe initializes native controls even with AWT headless.
+    // This grants no game profile or network session to a test JVM.
+    let windows_test_java = cfg!(windows)
+        && game.is_some_and(|g| {
+            !g.gui && g.profile.is_none() && g.session.is_none() && g.java.ends_with("java.exe")
+        });
+    let session = game.and_then(|g| g.session);
+    if let Some(mp) = session {
+        ensure!(gui && mp.client_port >= 1024, "invalid multiplayer session");
+    }
     let cwd = game.map_or(home.as_path(), |g| g.cwd);
-    let home_str = utf8(&home)?;
+    // SandboxGuard compares HOME with the JVM's -Duser.home spelling.
+    let home_str = if game.is_some() {
+        jvm_path(&home)?
+    } else {
+        utf8(&home)?
+    };
     #[cfg(windows)]
     let path = format!(r"{}\System32", std::env::var("SystemRoot")?);
     #[cfg(unix)]
     let path = "/usr/bin:/bin".to_owned();
     let mut env = vec![
         ("PATH".into(), path),
+        // An empty Linux locale makes the JVM reject non-ASCII file names.
+        #[cfg(target_os = "linux")]
+        ("LC_CTYPE".into(), "C.UTF-8".into()),
         ("SZB_SANDBOX_BACKEND".into(), backend_name().into()),
         ("SZB_SANDBOX_ACTIVE".into(), "1".into()),
     ];
@@ -347,12 +412,7 @@ pub fn request(
             executables.push(g.java.to_owned());
         }
         let mut cfg = v1::configs::SeatbeltConfig::default();
-        cfg.profile_override = Some(profile(
-            &readonly,
-            std::slice::from_ref(&home),
-            &executables,
-            gui,
-        ));
+        cfg.profile_override = Some(profile(&readonly, &writable, &executables, gui, session));
         Containment::Seatbelt(cfg)
     };
     #[cfg(not(target_os = "macos"))]
@@ -365,19 +425,40 @@ pub fn request(
     if let Some(exe) = &opts.exec_target {
         denied.push(utf8(&exe.canonicalize()?)?);
     }
+    // On macOS profile_override is the effective policy. Seatbelt rejects
+    // high-level port rules. The other backends enforce them through MXC.
+    let egress = NetworkEgressPolicy {
+        default: Some(NetworkAction::Deny),
+        #[cfg(not(target_os = "macos"))]
+        allow: session.map(|mp| {
+            use mxc_sdk::v1::policy::{
+                NetworkPeerPolicy, NetworkPortPolicy, NetworkProtocol, NetworkRulePolicy,
+            };
+            let udp = |ip, port| NetworkRulePolicy {
+                to: Some(vec![NetworkPeerPolicy::new(format!("{ip}/32"))]),
+                ports: Some(vec![NetworkPortPolicy {
+                    protocol: Some(NetworkProtocol::Udp),
+                    port: Some(port),
+                    end_port: None,
+                }]),
+            };
+            vec![
+                udp(*mp.server.ip(), mp.server.port()),
+                udp(std::net::Ipv4Addr::LOCALHOST, mp.client_port),
+            ]
+        }),
+        ..Default::default()
+    };
     Ok(ContainerRequest {
         containment,
         filesystem: Some(FilesystemPolicy {
-            readwrite_paths: vec![home_str],
+            readwrite_paths: writable.iter().map(|p| utf8(p)).collect::<Result<_>>()?,
             readonly_paths: readonly.iter().map(|p| utf8(p)).collect::<Result<_>>()?,
             denied_paths: denied,
             clear_policy_on_exit: None,
         }),
         network: Some(NetworkPolicy {
-            egress: Some(NetworkEgressPolicy {
-                default: Some(NetworkAction::Deny),
-                ..Default::default()
-            }),
+            egress: Some(egress),
             ingress: Some(NetworkIngressPolicy {
                 default: Some(NetworkAction::Deny),
                 host_loopback: Some(NetworkAction::Deny),
@@ -385,7 +466,7 @@ pub fn request(
             runtime_config: None,
         }),
         ui: Some(UiPolicy {
-            disable: !gui,
+            disable: !(gui || windows_test_java),
             clipboard: ClipboardPolicy::None,
             allow_input_injection: false,
         }),
@@ -407,7 +488,7 @@ pub fn verified_jvm(
     timeout_ms: Option<u32>,
 ) -> Result<ContainerRequest> {
     ensure!(
-        argv.first() == Some(&utf8(access.java)?),
+        argv.first() == Some(&jvm_path(access.java)?),
         "unexpected JVM executable"
     );
     let mut req = request(probe, opts, Some(access))?;
@@ -457,6 +538,18 @@ pub fn run_probe_in_sandbox(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn drawable_surface_is_gui_only() {
+        for gui in [false, true] {
+            let policy = profile(&[], &[], &[], gui, None);
+            assert_eq!(policy.contains("\"IOGPUSurfaceMTL\""), gui);
+            assert_eq!(policy.contains("\"com.apple.dock.server\""), gui);
+            assert!(policy.contains("(deny network*)"));
+            assert!(!policy.contains("(allow network-"));
+            assert!(!policy.contains("IOHIDParamUserClient"));
+        }
+    }
     #[test]
     fn rejects_empty_or_nul() {
         assert!(quote_command(&[]).is_err());

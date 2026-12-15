@@ -1595,6 +1595,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset",
 ]
 
 [[package]]
@@ -2233,10 +2234,13 @@ dependencies = [
  "hex",
  "libc",
  "mxc-sdk",
+ "nix 0.32.0",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "windows-sys 0.61.2",
  "yara-x",
  "zip",
 ]

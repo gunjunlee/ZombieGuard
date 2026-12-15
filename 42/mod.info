@@ -1,10 +1,9 @@
-name=ZombieBuddy (isolated preview)
+name=ZombieGuard
 id=ZombieBuddy
-author=Zed and contributors
-url=https://github.com/gunjunlee/ZombieBuddy
+author=ZombieGuard contributors
 poster=icon_beta_256.png
 icon=icon_beta_128.png
-description=Java bytecode manipulation framework for Project Zomboid. Enables runtime patching of game classes and Lua integration for advanced modding.
+description=Open ZombieGuard and press Play to start or continue a world. Your saves stay separate. Independent project based on ZombieBuddy by Zed (MIT).
 
 javaJarFile=../libs/ZombieBuddy.jar
 javaPkgName=me.zed_0xff.zombie_buddy

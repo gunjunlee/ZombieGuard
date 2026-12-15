@@ -31,6 +31,13 @@ PZ_MOD = "LOG  : Mod          f:0> "
 PZ_LUA = "LOG  : Lua          f:0> "
 ZBSPEC_EXACT = PZ_LUA + "ZBSPEC_RESULT 3/0/0/sp"
 LOADING_VIEWPOINT = PZ_MOD + "loading Viewpoint"
+VIEWPOINT_LOADED = PZ_GENERAL + "[Viewpoint] loaded"
+VIEWPOINT_MAIN_SUCCESS = (
+    PZ_GENERAL + "[ZB] class viewpoint.Main: method main() invoked successfully"
+)
+MOOGL_PREMAIN_SUCCESS = (
+    "[ZB] class com.fulcrologic.moogl.PreMain: method premain() invoked successfully"
+)
 OPENGL_RE = re.compile(
     r"^LOG  : General      f:0> OpenGL version:\s*(\d+)\.(\d+)(?:\.\d+)?(.*)$"
 )
@@ -42,6 +49,26 @@ MOOGL_PRELOAD_RE = re.compile(
     r"glfw=(.+?) \((?:set|kept user value of) org\.lwjgl\.glfw\.libname\)$"
 )
 SOFTWARE_RENDERER_RE = re.compile(r"llvmpipe|softpipe|swiftshader|software|basic render", re.I)
+
+# Viewpoint prints its banner before Java initialization can fail.
+FAILURE_SUBSTRINGS = (
+    "class viewpoint.Main: error invoking main()",
+    "no /viewpoint/build.properties",
+    "[MooGLLoader] no expected dylib hashes",
+    "MGL GL Error in ",
+    "MGL: buffer texture binding table exhausted",
+    "Could not initialize class viewpoint.",
+    "Failed to transform/load patch jar",
+    "trying to load viewpoint.Main: null",
+    "Lua((MOD:Viewpoint))",
+    "Viewpoint_Build.lua:",
+    "UnsatisfiedLinkError",
+    "ExceptionInInitializerError",
+    "NoClassDefFoundError",
+    "UnsupportedClassVersionError",
+    "ClassFormatError",
+    "LinkageError",
+)
 
 
 def is_apple_silicon(system: str | None = None, machine: str | None = None) -> bool:
@@ -128,14 +155,23 @@ def prereq_errors(
 
 def evaluate(exit_code: int, log: str, *, apple_silicon: bool) -> int:
     errors: list[str] = []
-    lines = log.splitlines()
+    lines = [line.rstrip() for line in log.splitlines()]
     if exit_code != 0:
         errors.append(f"wrapper exit code was {exit_code}, expected 0")
-    zbspec = [line.rstrip() for line in lines if line.rstrip() == ZBSPEC_EXACT]
-    if len(zbspec) != 1:
-        errors.append(f"expected exactly one {ZBSPEC_EXACT!r} line, found {len(zbspec)}")
-    if not any(line.rstrip() == LOADING_VIEWPOINT for line in lines):
-        errors.append(f"missing exact {LOADING_VIEWPOINT!r} game log line")
+    # The launcher may omit stderr. Require the loader's return markers on stdout.
+    required = [ZBSPEC_EXACT, LOADING_VIEWPOINT, VIEWPOINT_LOADED, VIEWPOINT_MAIN_SUCCESS]
+    if apple_silicon:
+        required.append(MOOGL_PREMAIN_SUCCESS)
+    for marker in required:
+        count = lines.count(marker)
+        if count != 1:
+            errors.append(f"expected exactly one {marker!r} line, found {count}")
+    for marker in FAILURE_SUBSTRINGS:
+        if marker in log:
+            errors.append(f"failure marker present: {marker!r}")
+    for line in lines:
+        if line.startswith("[MooGLLoader]") and not MOOGL_PRELOAD_RE.match(line):
+            errors.append("MooGL reported a loader failure")
 
     renderers = [m.group(1).strip() for line in lines if (m := RENDERER_RE.search(line))]
     if not renderers:
@@ -144,9 +180,9 @@ def evaluate(exit_code: int, log: str, *, apple_silicon: bool) -> int:
         errors.append(f"software renderer is not accepted: {renderers!r}")
 
     opengl = [
-        (int(m.group(1)), int(m.group(2)), line.rstrip())
+        (int(m.group(1)), int(m.group(2)), line)
         for line in lines
-        if (m := OPENGL_RE.search(line.rstrip()))
+        if (m := OPENGL_RE.search(line))
     ]
     if not any((major, minor) >= (4, 3) for major, minor, _ in opengl):
         errors.append("missing OpenGL >= 4.3 log line")
@@ -156,7 +192,7 @@ def evaluate(exit_code: int, log: str, *, apple_silicon: bool) -> int:
         preload = [
             m
             for line in lines
-            if (m := MOOGL_PRELOAD_RE.match(line.rstrip()))
+            if (m := MOOGL_PRELOAD_RE.match(line))
         ]
         if not any(
             m.group(1).startswith("/") and m.group(2).startswith("/")

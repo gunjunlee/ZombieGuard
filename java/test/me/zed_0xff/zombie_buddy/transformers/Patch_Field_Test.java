@@ -8,11 +8,13 @@ import java.lang.annotation.RetentionPolicy;
 import java.util.List;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import me.zed_0xff.zombie_buddy.annotations.Patch;
+import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.asm.Advice;
 
 class Patch_Field_Test extends AbstractTest {
@@ -52,6 +54,26 @@ class Patch_Field_Test extends AbstractTest {
         static void m0(@Patch.Field int implicit) {}
         static void m1(@Patch.Field("renamed") int bar) {}
         static void m2(@Patch.Field({"first", "second"}) int bar) {}
+    }
+
+    @Patch(className = "othermod.Injected", methodName = "render")
+    static class OtherModPatch {
+        static void enter(@Patch.Field({"oldName", "currentName"}) int value) {}
+    }
+
+    @Test
+    void resolvesFieldOnInjectedModWithoutClassResource() throws Exception {
+        var target = new ByteBuddy().subclass(Object.class).name("othermod.Injected")
+                .defineField("currentName", int.class).make().getTypeDescription();
+        assertThat(ClassLoader.getSystemResource("othermod/Injected.class")).isNull();
+        var patch = OtherModPatch.class;
+        try (var jar = JarContext.forPatch(patch.getName(), getClassBytes(patch), target)) {
+            var ctx = new TestClassContext(patch, jar);
+            runTransformers(ctx, ctx.getBytes(), DEFAULT_TRANSFORMERS.getFirst());
+            var param = ctx.getMethod("enter").getParameters().getOnly();
+            assertThat(param.getDeclaredAnnotations().ofType(Advice.FieldValue.class).load().value())
+                    .isEqualTo("currentName");
+        }
     }
 
     @ParameterizedTest

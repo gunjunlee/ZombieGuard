@@ -70,6 +70,15 @@ public class Patch_ZomboidFileSystem {
     public class Patch_getAllModFoldersAux {
         public static Boolean _is41 = null;
 
+        @Patch.OnEnter
+        public static void enter(@Patch.Argument(value = 0, readOnly = false) String root) {
+            // B42 checks tile media against the paths it enumerated before resolving links.
+            Path home = Path.of(System.getenv("HOME"));
+            if (home.resolve("Zomboid/mods").equals(Path.of(root))) {
+                root = home.resolveSibling("readonly/mods").toString();
+            }
+        }
+
         @Patch.OnExit
         public static void exit(String str, List<String> list) {
             if (_is41 == null) {

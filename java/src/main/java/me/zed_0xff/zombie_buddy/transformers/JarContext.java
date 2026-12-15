@@ -59,18 +59,21 @@ public class JarContext implements Closeable {
      * {@link TypePool.Default.ReaderMode#FAST} skips {@code Code}, so {@code LocalVariableTable} names never bind to parameters. {@link TypePool.Default.ReaderMode#EXTENDED}
      * parses bodies ({@code SKIP_FRAMES}) and fills {@link net.bytebuddy.description.method.ParameterDescription} names from debug info.
      */
-    private static TypePool createTypePool(ClassFileLocator locator) {
-        return new TypePool.Default(new TypePool.CacheProvider.Simple(), locator, TypePool.Default.ReaderMode.EXTENDED);
+    private static TypePool createTypePool(ClassFileLocator locator, TypeDescription target) {
+        var cache = new TypePool.CacheProvider.Simple();
+        // Another mod's injected target has no classpath resource. Scope its description to this patch.
+        if (target != null) cache.register(target.getName(), new TypePool.Resolution.Simple(target));
+        return new TypePool.Default(cache, locator, TypePool.Default.ReaderMode.EXTENDED);
     }
 
-    private JarContext(ClassFileLocator locator) {
+    private JarContext(ClassFileLocator locator, TypeDescription target) {
         m_origLocator = new Compound(
                 locator,
                 ForClassLoader.ofSystemLoader(),
                 ForClassLoader.of(JarContext.class.getClassLoader())
                 );
         // Pool must match m_origLocator: tests pass a Simple locator with one class; nested/referenced types and annotation types resolve via the classloader leg.
-        m_origPool = createTypePool(m_origLocator);
+        m_origPool = createTypePool(m_origLocator, target);
     }
 
     /** Closes the delegate {@link ForJarFile} (and thus the {@link JarFile}) when this context is closed. */
@@ -85,16 +88,20 @@ public class JarContext implements Closeable {
             jarLeg = new NonClosingJarLocator(jarLeg);
         }
 
-        return new JarContext(jarLeg);
+        return new JarContext(jarLeg, null);
     }
 
     public static JarContext forClass(String className, byte[] classBytes) {
-        return new JarContext(new Simple(Map.of(className, classBytes)));
+        return forClasses(Map.of(className, classBytes));
+    }
+
+    public static JarContext forPatch(String className, byte[] classBytes, TypeDescription target) {
+        return new JarContext(new Simple(Map.of(className, classBytes)), target);
     }
 
     /** Keys are JVM binary class names ({@link Class#getName()}). {@link TypePool} resolves strictly from this map plus the class-loader leg; no live {@link JarFile}. */
     public static JarContext forClasses(Map<String, byte[]> binaryNameToBytes) {
-        return new JarContext(new Simple(binaryNameToBytes));
+        return new JarContext(new Simple(binaryNameToBytes), null);
     }
 
     @Override
@@ -121,7 +128,7 @@ public class JarContext implements Closeable {
             return m_origPool;
         }
         if (m_curPool == null) {
-            m_curPool = createTypePool(getCurLocator());
+            m_curPool = createTypePool(getCurLocator(), null);
         }
         return m_curPool;
     }

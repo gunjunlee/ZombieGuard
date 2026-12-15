@@ -56,6 +56,8 @@ jobs:
         run: cargo test --manifest-path runtime/Cargo.toml --locked --lib --bins --test scanner_tests
       - name: Build binaries
         run: cargo build --manifest-path runtime/Cargo.toml --locked --bins
+      - name: Check game discovery and notices
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/check_platform.py
 
   java-standalone:
     name: Java Agent, JIT and JNI (${{ matrix.os }})
@@ -73,9 +75,19 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-      - name: Test the startup guard and native JVM features without game files
+      - name: Install virtual display (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth
+      - name: Test launcher window, startup guard and native JVM features without game files
         shell: bash
-        run: bash scripts/ci-java.sh
+        env:
+          SZB_TEST_DESKTOP: "1"
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a bash scripts/ci-java.sh
+          else
+            bash scripts/ci-java.sh
+          fi
 
   t1-security:
     env:
@@ -128,4 +140,10 @@ jobs:
         shell: bash
         env:
           SZB_TEST_MXC: "1"
+        run: bash scripts/ci-java.sh
+      - name: Verify Metal compute through sandboxed JNI
+        if: runner.os == 'macOS' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+        shell: bash
+        env:
+          SZB_TEST_METAL: "1"
         run: bash scripts/ci-java.sh

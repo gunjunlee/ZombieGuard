@@ -19,11 +19,11 @@ public class Agent {
     public static void premain(String agentArgs, Instrumentation inst) {
         SandboxGuard.enforce();
         if (!initialized.compareAndSet(false, true)) {
-            Logger.warn("ZombieBuddy agent already installed; ignoring duplicate -javaagent entry.");
+            Logger.warn("ZombieGuard agent already installed; ignoring duplicate -javaagent entry.");
             return;
         }
 
-        Logger.info("activating " + ZombieBuddy.getFullVersionString());
+        Logger.info("activating ZombieGuard v" + ZombieBuddy.getVersion());
         Loader.g_instrumentation = inst;
         Reflect.init(inst);
 
@@ -60,6 +60,18 @@ public class Agent {
             } catch (NumberFormatException e) {
                 Logger.error("invalid verbosity value: " + arguments.get("verbosity"));
             }
+        }
+
+        if (System.getProperty("os.name").startsWith("Mac")) {
+            Callbacks.onDisplayCreate.register(MacGameWindow::install);
+        }
+
+        if (arguments.containsKey("client_port")) {
+            var session = new ClientPort(Integer.parseInt(arguments.get("client_port")),
+                    arguments.get("server_ip"), Integer.parseInt(arguments.get("server_port")),
+                    Integer.parseInt(arguments.getOrDefault("relay_port", "0")));
+            inst.addTransformer(session);
+            Callbacks.onGameInitComplete.register(session::addServer);
         }
 
         // Java mod loading policy for unknown/changed JARs.
@@ -125,6 +137,17 @@ public class Agent {
         // Register onGameInitComplete hooks based on arguments
         if (arguments.containsKey("exit_after_game_init")) {
             Callbacks.onGameInitComplete.register(Agent::exitOnGameInitComplete);
+        }
+        if (arguments.containsKey("launcher_stop")) {
+            // Only interactive launches have a control pipe. Wait until startup prompts finish.
+            Callbacks.onGameInitComplete.register(() -> Thread.ofPlatform()
+                    .name("ZombieGuard Stop").daemon().start(() -> {
+                        try {
+                            if (System.in.read() == -1) Core.getInstance().quitToDesktop();
+                        } catch (java.io.IOException e) {
+                            Logger.warn("Launcher stop request unavailable");
+                        }
+                    }));
         }
 
         if (arguments.containsKey("expose_classes")) {

@@ -1,0 +1,20 @@
+ZombieGuard는 Andrey “Zed” Zaikin과 기여자들의 ZombieBuddy를 바탕으로 만든 독립 프로젝트입니다. 원작자나 게임 개발사가 배포하는 버전이 아닙니다. 원본은 MIT 라이선스로 제공됩니다.
+
+ZombieGuard로 모드를 골라 플레이하세요. 월드와 설정은 따로 저장되어 다음에 이어 할 수 있습니다. 멀티플레이는 Steam 인증이 필요 없는 서버에 직접 접속하는 기능을 시험 중입니다. Steam 친구 초대는 지원하지 않습니다.
+
+1. 구독하고 Steam 다운로드가 끝날 때까지 기다리세요.
+2. 이 항목과 같은 버전의 ZombieGuard 앱을 내려받아 압축을 푸세요.
+3. 앱에서 고급 옵션 → Steam 연결 → 복사를 누르세요.
+4. Steam에서 Project Zomboid → 속성 → 일반 → 실행 옵션을 여세요. 기존 내용은 따로 보관하고 복사한 한 줄로 바꾸세요. 이제 Steam에서 플레이를 누르면 ZombieGuard가 열립니다.
+5. 실행을 누르세요. Mac과 Linux에서는 세이브 가져오기로 기존 월드를 복사할 수 있습니다.
+
+게임 첫 화면의 모드 메뉴에서 원하는 모드를 고르세요. 다음에도 선택이 유지됩니다. 원본 ZombieBuddy와 동시에 사용하지 마세요. 믿을 수 있는 모드만 허용하세요. 서명 없는 Java 모드는 기본으로 차단됩니다. 필요한 경우 고급 옵션에서 허용한 뒤 개별 승인하세요.
+
+Choose mods and continue your world in ZombieGuard. Your worlds and settings are saved separately. Direct IP multiplayer for non-Steam servers is experimental. Steam invites are unavailable.
+
+Subscribe and unpack the matching ZombieGuard app. Choose Advanced → Connect Steam → Copy. In Project Zomboid's Steam properties, save your old Launch Options and replace them with the copied line. Press Play in Steam to open ZombieGuard. Click Play or use Import saves on Mac and Linux. Choose mods in the game’s main menu. Your selection is remembered. Do not enable the original ZombieBuddy alongside ZombieGuard. Only allow mods you trust. Unsigned Java mods are blocked by default. You can enable them in Advanced and review each one at launch.
+
+For Project Zomboid 42.23. Unofficial. The Indie Stone does not support Java mods. Independently maintained by ZombieGuard contributors. Based on ZombieBuddy by Andrey “Zed” Zaikin and contributors (MIT).
+
+https://steamcommunity.com/sharedfiles/filedetails/?id=3619862853
+https://github.com/zed-0xff/ZombieBuddy/tree/c404342fb616cf1227da3072d4167d90feef5e8d

@@ -1,8 +1,10 @@
-# ZombieBuddy · isolated preview
+# ZombieGuard
 
-This independent [MIT fork](LICENSE.txt) of [ZombieBuddy](https://github.com/zed-0xff/ZombieBuddy/tree/c404342fb616cf1227da3072d4167d90feef5e8d) builds the Java agent from source. It preserves the `ZombieBuddy` mod ID, the Java namespace, Byte Buddy patches, JNI and the [Lua API](doc/LuaAPI.md). No upstream Workshop subscription, loader download, signing plugin or update service is needed.
+After [one-time setup · 한국어 / English](doc/PLAY.md), press **Play** in Steam to open **ZombieGuard**. Choose **Play**, **Multiplayer** or **Import saves** (Mac and Linux). Choose **Mods** in the game. For direct solo play, enable **Advanced → Skip launcher in Steam**.
 
-**Experimental, offline, temporary sessions only.** The launcher does not import your real saves or Workshop library. All session data is discarded on exit. See [security limits](SECURITY.md) and [platform results](ROADMAP.md) before use. Do not use this preview with untrusted mods on a personal machine.
+**로컬 테스트용입니다.** 월드와 설정은 ZombieGuard에 따로 저장됩니다. Steam 친구 초대는 아직 지원하지 않습니다. [배포 및 검증 절차](doc/WORKSHOP.md)와 [플랫폼별 결과](ROADMAP.md)를 확인하세요.
+
+Based on [ZombieBuddy by Zed](https://github.com/zed-0xff/ZombieBuddy/tree/c404342fb616cf1227da3072d4167d90feef5e8d) under [MIT](LICENSE.txt). See [credits](CREDITS.txt) for attribution and changes. The mod ID, Java namespace and [Lua API](doc/LuaAPI.md) remain compatible. Use reviewed mods on a test system. See [security limits](SECURITY.md).
 
 ## Build and test
 
@@ -16,6 +18,8 @@ bash scripts/compat-check.sh
 ```
 
 The licensed check builds the agent, executes the Java suites and runs an isolated game initialization smoke test. A missing sandbox, failed probe or scan error blocks startup. See [the maintenance guide](AGENTS.md) for tests without game files.
+
+For an unattended desktop run, close the game and run `bash scripts/build-launcher.sh --test` after the [one-time setup](doc/WORKSHOP.md). It tests the launcher, builds and extracts a local ZIP, checks game startup, saves a temporary world and continues it in a fresh process. CI uses synthetic inputs only.
 
 ```sh
 runtime/target/debug/szb-launch discover

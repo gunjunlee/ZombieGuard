@@ -158,6 +158,46 @@ fn t1_probe_passes_under_hardened_policy() {
 }
 
 #[test]
+fn windows_test_java_uses_game_ui_without_additional_grants() -> anyhow::Result<()> {
+    use mxc_sdk::v1::policy::ClipboardPolicy;
+    let (_dir, opts, _listener) = fixture_setup();
+    let probe = probe_exe();
+    let java = opts.root.join("readonly/bin/java.exe");
+    let baseline = sandbox::request(&probe, &opts, None)?;
+    assert!(baseline.ui.unwrap().disable);
+    let files = baseline.filesystem.unwrap();
+    for (exe, gui, disabled) in [
+        (&probe, false, true),
+        (&java, false, !cfg!(windows)),
+        (&java, true, false),
+    ] {
+        let access = sandbox::GameAccess {
+            java: exe,
+            readonly: &[],
+            cwd: &opts.root.join("allowed"),
+            gui,
+            profile: None,
+            session: None,
+        };
+        let request = sandbox::request(&probe, &opts, Some(&access))?;
+        let ui = request.ui.unwrap();
+        assert_eq!(ui.disable, disabled);
+        assert_eq!(ui.clipboard, ClipboardPolicy::None);
+        assert!(!ui.allow_input_injection);
+        let network = request.network.unwrap();
+        let egress = network.egress.unwrap();
+        assert_eq!(egress.default, Some(NetworkAction::Deny));
+        assert!(egress.allow.is_none());
+        assert_eq!(network.ingress.unwrap().default, Some(NetworkAction::Deny));
+        let fs = request.filesystem.unwrap();
+        assert_eq!(fs.readwrite_paths, files.readwrite_paths);
+        assert_eq!(fs.readonly_paths, files.readonly_paths);
+        assert_eq!(fs.denied_paths, files.denied_paths);
+    }
+    Ok(())
+}
+
+#[test]
 fn rejects_read_grants_covering_probe_canaries() {
     let probe = probe_exe();
     let (dir, opts, _listener) = fixture_setup();
@@ -166,9 +206,130 @@ fn rejects_read_grants_covering_probe_canaries() {
         readonly: &[dir.path().canonicalize().unwrap()],
         cwd: &opts.root,
         gui: false,
+        profile: None,
+        session: None,
     };
     let err = sandbox::request(&probe, &opts, Some(&access)).unwrap_err();
     assert!(err.to_string().contains("private probe fixtures"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn multiplayer_relay_allows_only_the_selected_peer() -> anyhow::Result<()> {
+    use std::net::UdpSocket;
+    let (_dir, opts, _listener) = fixture_setup();
+    let server = UdpSocket::bind("127.0.0.1:16261")?;
+    let other = UdpSocket::bind("127.0.0.1:16262")?;
+    let mp = secure_zombie_buddy::multiplayer::Session::new("127.0.0.1:16261")?;
+    let exe = std::env::current_exe()?.canonicalize()?;
+    let access = sandbox::GameAccess {
+        java: &exe,
+        readonly: std::slice::from_ref(&exe),
+        cwd: &opts.root.join("allowed"),
+        gui: true,
+        profile: None,
+        session: Some(&mp),
+    };
+    let args = [
+        sandbox::utf8(&exe)?,
+        "--ignored".into(),
+        "--exact".into(),
+        "udp_client".into(),
+    ];
+    let mut req = sandbox::verified_jvm(&probe_exe(), &opts, &access, &args, Some(10000))?;
+    req.environment.as_mut().unwrap().extend([
+        (
+            "TEST_CLIENT".into(),
+            format!("127.0.0.1:{}", mp.client_port),
+        ),
+        (
+            "TEST_RELAY".into(),
+            format!("127.0.0.1:{}", mp.relay_port()),
+        ),
+    ]);
+    server.set_read_timeout(Some(std::time::Duration::from_secs(6)))?;
+    let peer = std::thread::spawn(move || -> std::io::Result<()> {
+        let mut buf = [0];
+        let (_, relay) = server.recv_from(&mut buf)?;
+        assert_eq!(buf, *b"q");
+        other.send_to(b"!", relay)?;
+        server.send_to(b"r", relay)?;
+        Ok(())
+    });
+    let result = mp.run(|| v1::run(req, Default::default()))?;
+    assert!(
+        matches!(result.outcome, WaitResult::Exited(0)),
+        "{} {}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(result.warnings.is_empty());
+    assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
+    peer.join().unwrap()?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "invoked inside MXC by multiplayer_relay_allows_only_the_selected_peer"]
+fn udp_client() -> anyhow::Result<()> {
+    let socket = std::net::UdpSocket::bind(std::env::var("TEST_CLIENT")?)?;
+    socket.set_read_timeout(Some(std::time::Duration::from_secs(1)))?;
+    socket.send_to(b"x", socket.local_addr()?)?;
+    assert_eq!(socket.recv(&mut [0])?, 1);
+    let relay: SocketAddr = std::env::var("TEST_RELAY")?.parse()?;
+    socket.send_to(b"q", relay)?;
+    let mut reply = [0];
+    assert_eq!(socket.recv(&mut reply)?, 1);
+    assert_eq!(reply, *b"r");
+    // Even the selected destination cannot be contacted outside the relay.
+    for port in [16261, 16262] {
+        assert!(socket.send_to(b"x", ("127.0.0.1", port)).is_err());
+    }
+    // UDP connect performs a policy check without sending data.
+    for port in [socket.local_addr()?.port(), relay.port(), 16261, 16262] {
+        let err = socket.connect(("192.0.2.1", port)).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn multiplayer_only_grants_exact_ipv4_peers() -> anyhow::Result<()> {
+    use mxc_sdk::v1::policy::NetworkProtocol;
+    let (_dir, opts, _listener) = fixture_setup();
+    let probe = probe_exe();
+    let mp = secure_zombie_buddy::multiplayer::Session::new("192.0.2.9:16262")?;
+    let access = sandbox::GameAccess {
+        java: &probe,
+        readonly: &[],
+        cwd: &opts.root.join("allowed"),
+        gui: true,
+        profile: None,
+        session: Some(&mp),
+    };
+    let req = sandbox::request(&probe, &opts, Some(&access))?;
+    let policy = req.network.unwrap().egress.unwrap();
+    assert_eq!(policy.default, Some(NetworkAction::Deny));
+    let rules = policy.allow.unwrap();
+    assert_eq!(rules.len(), 2);
+    for (rule, (ip, port)) in rules
+        .iter()
+        .zip([("192.0.2.9/32", 16262), ("127.0.0.1/32", mp.client_port)])
+    {
+        let [peer] = rule.to.as_deref().unwrap() else {
+            panic!("unexpected peers")
+        };
+        let [target] = rule.ports.as_deref().unwrap() else {
+            panic!("unexpected ports")
+        };
+        assert_eq!(peer.cidr, ip);
+        assert_eq!(target.protocol, Some(NetworkProtocol::Udp));
+        assert_eq!(target.port, Some(port));
+        assert_eq!(target.end_port, None);
+    }
+    Ok(())
 }
 
 #[test]

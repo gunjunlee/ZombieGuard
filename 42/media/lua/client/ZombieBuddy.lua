@@ -24,9 +24,8 @@ if ZombieBuddy and ZombieBuddy.LogOverlay then
     ZombieBuddy.LogOverlay.addFilter("TraitZ ")
 end
 
-Events.OnMainMenuEnter.Add(function()
-    if not ZombieBuddy or not ZombieBuddy.getVersion then
-        error("ZombieBuddy requires the szb-launch sandbox launcher.")
-    end
-    print("[ZombieBuddy] " .. ZombieBuddy.getVersion())
-end)
+if ZombieBuddy and ZombieBuddy.getVersion then
+    print("[ZombieGuard] " .. ZombieBuddy.getVersion())
+else
+    print("[ZombieGuard] Close the game and press Play in the ZombieGuard app.")
+end
