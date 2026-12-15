@@ -1,0 +1,16 @@
+# ZombieBuddy maintenance
+
+Keep changes small. Avoid fallback paths. Preserve the MIT notice, mod ID, Java namespace, Lua APIs and legacy signatures. Build the agent from this tree. Do not track, install or download upstream ZombieBuddy releases. Keep game files, private keys, Steam credentials and real saves out of Git, Actions and artifacts.
+
+## Verification
+
+- From the root run `python3 -m unittest discover -s tests`, `bash scripts/verify-security-tests.sh` and `bash scripts/ci-java.sh` (JDK 25 and C compiler).
+- In `runtime/` run `cargo fmt --all --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked --lib --bins --test scanner_tests --test t1_security`, `cargo build --locked --bins` and `target/debug/szb-launch probe`. Linux needs Bubblewrap. A missing backend or failed check blocks startup and release.
+- From the root run `SZB_TEST_MXC=1 bash scripts/ci-java.sh` for the explicit sandboxed JVM test. Use `bash scripts/compat-check.sh` on a trusted licensed machine for the production agent and ZBSpec. See [README](README.md) for the environment.
+- Record the exact OS, architecture, game build, bundled JVM, GPU and failures in [ROADMAP](ROADMAP.md). Count skipped and aborted cases separately. Validate Viewpoint in a rendered world before claiming compatibility.
+
+## Automation
+
+Run the daily monitor locally with `python3 scripts/watch-updates.py`. Advance the checked-in baseline only after independent revalidation. Use [Renovate](https://docs.renovatebot.com/configuration-options/#forkprocessing) for dependency proposals. The app needs access to the fork.
+
+Review contract changes independently. Never let a repair job rewrite hashes, approve a PR, bypass checks, publish, or control billing. Only the owner may enable [Codex](https://developers.openai.com/codex/github-action) after a separately enforced spending limit and a protected environment are in place. Keep the default off. Use standard public runners. No paid infrastructure is authorized. See [SECURITY](SECURITY.md).

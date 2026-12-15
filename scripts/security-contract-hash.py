@@ -7,6 +7,11 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "tests" / "security" / "CONTRACT.sha256"
 PROTECTED = [
+    ".github/workflows/ci.yml",
+    ".github/workflows/triage.yml",
+    "runtime/Cargo.toml",
+    "runtime/Cargo.lock",
+    "runtime/src/discover.rs",
     "runtime/src/bin/szb-launch.rs",
     "runtime/src/bin/szb-probe.rs",
     "runtime/src/scanner.rs",
@@ -15,6 +20,11 @@ PROTECTED = [
     "runtime/src/sandbox.rs",
     "runtime/src/policy.rs",
     "runtime/tests/t1_security.rs",
+    "runtime/tests/jvm_compat.rs",
+    "tests/compat/SandboxJvmDriver.java",
+    "scripts/ci-java.sh",
+    "scripts/triage.py",
+    "tests/test_triage.py",
     "runtime/tests/scanner_tests.rs",
     "java/src/main/java/me/zed_0xff/zombie_buddy/Agent.java",
     "runtime/rules/default.yar",

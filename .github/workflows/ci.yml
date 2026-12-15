@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Test the update watcher
+      - name: Test update monitoring and failure classification
         run: python3 -m unittest discover -s tests
       - name: Verify protected security contract hashes
         run: bash scripts/verify-security-tests.sh
@@ -119,4 +119,13 @@ jobs:
             exit 1
           fi
           echo "### T1 result: PASS on ${{ matrix.os }}" >> "$GITHUB_STEP_SUMMARY"
-          exit 0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+          architecture: ${{ runner.os == 'macOS' && 'aarch64' || 'x64' }}
+      - name: Run JVM, JNI and JIT under the verified sandbox
+        shell: bash
+        env:
+          SZB_TEST_MXC: "1"
+        run: bash scripts/ci-java.sh

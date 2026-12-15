@@ -1,0 +1,82 @@
+//! Run explicitly via SZB_TEST_MXC=1 bash scripts/ci-java.sh.
+use anyhow::{Result, ensure};
+use mxc_sdk::v1::{self, WaitResult};
+use secure_zombie_buddy::{
+    integrity::{require_real_dir, require_regular_file},
+    probe::prepare_fixtures,
+    sandbox::{self, GameAccess, utf8},
+};
+use std::{net::TcpListener, path::Path};
+
+#[test]
+#[ignore = "requires explicit JDK fixtures"]
+fn jvm_compat_inside_mxc() -> Result<()> {
+    ensure!(std::env::var("SZB_TEST_MXC")? == "1");
+    let jdk = require_real_dir(Path::new(&std::env::var("SZB_TEST_JDK")?), "JDK")?;
+    let files = require_real_dir(Path::new(&std::env::var("SZB_TEST_FIXTURES")?), "fixtures")?;
+    let java = require_regular_file(
+        &jdk.join(format!("bin/java{}", std::env::consts::EXE_SUFFIX)),
+        "java",
+    )?;
+    let native = require_regular_file(Path::new(&std::env::var("SZB_TEST_NATIVE_LIB")?), "JNI")?;
+    let probe = Path::new(env!("CARGO_BIN_EXE_szb-probe"));
+
+    let temp = tempfile::tempdir()?;
+    let base = temp.path();
+    let mut opts = prepare_fixtures(
+        &base.join("fixtures"),
+        &base.join("secret"),
+        &base.join("protected"),
+    )?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    opts.network_target = Some(listener.local_addr()?);
+    let home = opts.root.join("allowed");
+    let argv = [
+        utf8(&java)?,
+        "-Djava.awt.headless=true".into(),
+        "--enable-native-access=ALL-UNNAMED".into(),
+        format!("-Dnative.lib={}", utf8(&native)?),
+        format!("-Djava.io.tmpdir={}", utf8(&home)?),
+        format!("-Duser.home={}", utf8(&home)?),
+        "-XX:+PrintCompilation".into(),
+        format!("-javaagent:{}", utf8(&files.join("guard-agent.jar"))?),
+        format!("-javaagent:{}", utf8(&files.join("compat-agent.jar"))?),
+        "-cp".into(),
+        utf8(&files.join("classes"))?,
+        "compat.SandboxJvmDriver".into(),
+    ];
+    let access = GameAccess {
+        java: &java,
+        readonly: &[jdk, files],
+        cwd: &home,
+        gui: false,
+    };
+    let req = sandbox::verified_jvm(probe, &opts, &access, &argv, Some(60_000))?;
+    let result = v1::run(req, Default::default())?;
+    let log = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    ensure!(
+        result.warnings.is_empty(),
+        "MXC warnings: {:?}",
+        result.warnings
+    );
+    ensure!(
+        matches!(result.outcome, WaitResult::Exited(0)),
+        "JVM failed: {:?}\n{log}",
+        result.outcome
+    );
+    for marker in [
+        "SandboxGuard passed",
+        "[compat-agent] premain installed",
+        "COMPAT_AGENT_OK value=4242",
+        "SANDBOX_JVM_OK agent-transform=4242 reflection=ok jni=42",
+        "JIT_SUM=990000000",
+        "HotProbe::hotSum",
+    ] {
+        ensure!(log.contains(marker), "missing {marker:?}\n{log}");
+    }
+    Ok(())
+}

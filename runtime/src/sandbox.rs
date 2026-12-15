@@ -380,6 +380,29 @@ pub fn request(
     })
 }
 
+/// Probe the exact grants before handing the final request to MXC.
+/// The digest correlates this pair within one invocation, it is not attestation.
+pub fn verified_jvm(
+    probe: &Path,
+    opts: &ProbeOptions,
+    access: &GameAccess<'_>,
+    argv: &[String],
+    timeout_ms: Option<u32>,
+) -> Result<ContainerRequest> {
+    ensure!(
+        argv.first() == Some(&utf8(access.java)?),
+        "unexpected JVM executable"
+    );
+    let mut req = request(probe, opts, Some(access))?;
+    let mut check = req.clone();
+    req.command = quote_command(argv)?;
+    req.timeout_ms = timeout_ms;
+    let hash = crate::integrity::sha256_bytes(format!("{req:?}").as_bytes());
+    verify(&mut check, &hash)?;
+    req.environment = check.environment;
+    Ok(req)
+}
+
 pub fn verify(request: &mut ContainerRequest, digest: &str) -> Result<ProbeReport> {
     request
         .environment

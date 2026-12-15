@@ -75,7 +75,7 @@ MF
 "$JAR" --create --file "$TMP/guard-agent.jar" --manifest "$TMP/guard.mf" -C "$TMP/guard-classes" .
 
 "$JAVAC" -d "$TMP/classes" \
-  "$COMPAT/CompatTarget.java" "$COMPAT/NativeMath.java" "$COMPAT/CompatMain.java" "$COMPAT/HotProbe.java"
+  "$COMPAT/CompatTarget.java" "$COMPAT/NativeMath.java" "$COMPAT/CompatMain.java" "$COMPAT/HotProbe.java" "$COMPAT/SandboxJvmDriver.java"
 "$JAVAC" -d "$TMP/agent-classes" "$COMPAT/CompatAgent.java"
 cat > "$TMP/agent.mf" <<'MF'
 Premain-Class: compat.CompatAgent
@@ -158,5 +158,23 @@ if ! grep -Eq 'compat\.HotProbe::hotSum' "$TMP/jit.out"; then
   exit 1
 fi
 echo "PASS JIT compilation observed (compat.HotProbe::hotSum)"
+
+native_path() {
+  if [ -n "${MSYSTEM:-}" ] && command -v cygpath >/dev/null 2>&1; then
+    cygpath -w "$1"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
+if [ "${SZB_TEST_MXC:-0}" = "1" ]; then
+  export SZB_TEST_MXC=1
+  export SZB_TEST_JDK="$(native_path "$JDK_HOME")"
+  export SZB_TEST_FIXTURES="$(native_path "$TMP")"
+  export SZB_TEST_NATIVE_LIB="$LIB_FOR_JAVA"
+  MANIFEST="$(native_path "$ROOT/runtime/Cargo.toml")"
+  echo "== Running sandboxed JVM integration under MXC"
+  cargo test --locked --manifest-path "$MANIFEST" --test jvm_compat -- --ignored
+fi
 
 echo "ALL JAVA COMPAT TESTS PASSED"

@@ -6,7 +6,7 @@ use secure_zombie_buddy::{
     integrity::{open_regular, require_real_dir, require_regular_file, sha256_bytes},
     policy::ScanPolicy,
     probe::prepare_fixtures,
-    sandbox::{self, GameAccess, quote_command, utf8},
+    sandbox::{self, GameAccess, utf8},
     scanner::scan_paths,
 };
 use std::{
@@ -137,15 +137,8 @@ fn launch(args: &[String]) -> Result<u8> {
             cwd: &game.working_dir,
             gui: mode != "test",
         };
-        let mut req = sandbox::request(&probe, &opts, Some(&game_access))?;
-        let mut check = req.clone();
-        req.command = quote_command(&argv)?;
-        req.timeout_ms = if mode == "run" { None } else { Some(120_000) };
-        // Bind the preflight to this launch, including the final command and timeout.
-        // The identifier correlates local requests. It is not an attestation.
-        let hash = sha256_bytes(format!("{req:?}").as_bytes());
-        sandbox::verify(&mut check, &hash)?;
-        req.environment = check.environment;
+        let timeout = if mode == "run" { None } else { Some(120_000) };
+        let req = sandbox::verified_jvm(&probe, &opts, &game_access, &argv, timeout)?;
         if mode == "run" {
             eprintln!("Experimental session. Saves are temporary and removed at exit.");
         }
