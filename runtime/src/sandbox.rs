@@ -235,6 +235,17 @@ fn profile(
 pub fn utf8(path: &Path) -> Result<String> {
     let value = path.to_str().context("path is not UTF-8")?;
     ensure!(!value.chars().any(char::is_control), "invalid path");
+    // HotSpot builds paths relative to its executable. Passing the verbatim
+    // Windows prefix can break discovery of lib/modules. Require the DOS spelling
+    // to resolve to the *same* file before giving it to either MXC or the JVM.
+    #[cfg(windows)]
+    if let Some(dos) = value.strip_prefix(r"\\?\") {
+        ensure!(
+            dos.as_bytes().get(1) == Some(&b':') && Path::new(dos).canonicalize()? == path,
+            "ambiguous or non-local Windows path"
+        );
+        return Ok(dos.into());
+    }
     Ok(value.into())
 }
 
@@ -450,6 +461,16 @@ mod tests {
     fn rejects_empty_or_nul() {
         assert!(quote_command(&[]).is_err());
         assert!(quote_command(&["a\0b".into()]).is_err());
+    }
+    #[cfg(windows)]
+    #[test]
+    fn windows_jvm_paths_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().canonicalize().unwrap();
+        let dos = utf8(&path).unwrap();
+        assert!(!dos.starts_with(r"\\?\"));
+        assert_eq!(Path::new(&dos).canonicalize().unwrap(), path);
+        assert!(utf8(Path::new(r"\\?\UNC\server\share")).is_err());
     }
     #[cfg(unix)]
     #[test]

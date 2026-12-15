@@ -17,12 +17,12 @@ ZombieBuddy checks that:
 
 1. The `.zbs` file names a SteamID64 author ID.
 2. The JAR's SHA-256 hash matches the signed payload.
-3. The signature was made by a public key associated with that SteamID64 in the bundled signed authors snapshot.
+3. The signature was made by a public key associated with that SteamID64 in the offline publisher list.
 4. If the mod is installed from Steam Workshop and the uploader ID is known, the signer SteamID64 matches the Workshop item uploader.
 
 If all checks pass, ZombieBuddy knows: this exact JAR was signed by a key associated with that author identity.
 
-Verification is offline. This fork uses only the bundled signed authors snapshot and performs no live network key lookup.
+Verification is offline. This fork performs no network key lookup. The offline publisher list combines the verified historical snapshot with two independently checked public signing keys.
 
 ---
 
@@ -37,7 +37,7 @@ Signing proves file integrity:
 Signing also proves key identity:
 
 - The signature was made by the private key corresponding to an accepted public key.
-- The public key is associated with the signer SteamID64 through the bundled signed authors snapshot.
+- The public key is associated with the signer SteamID64 through the offline publisher list.
 
 Signing can support author trust:
 
@@ -74,7 +74,7 @@ Steam identity is used for:
 
 - displaying an author in the approval UI
 - storing trusted-author decisions
-- mapping the author to keys in the bundled signed authors snapshot
+- mapping the author to keys in the offline publisher list
 - checking that a signed Workshop mod was signed by the Workshop uploader, when that information is available
 
 This prevents trust from being attached to a vague "some key". Instead, the trust decision is "trust signed Java mods from this Steam author".
@@ -95,11 +95,9 @@ ZombieBuddy ships a signed `authors.json` snapshot. Entries look like:
 }
 ```
 
-`authors.json` is generated from the `authors/` directory and signed when the mod is built. The snapshot gives ZombieBuddy a stable mapping from SteamID64 to display name and public signing keys.
+The build packages the historical signed file unchanged. The loader verifies its signature before combining it with the reviewed Viewpoint and MooGL identities compiled in KnownAuthors. A missing or invalid snapshot yields no signing identities. Conflicting IDs are rejected.
 
-This fork does not refresh the authors list at runtime. It verifies the bundled snapshot offline and uses the keys in it. If the snapshot is missing or invalid, no author keys are available.
-
-When an author has keys in the snapshot, those keys are authoritative.
+The [Workshop checks](../tests/workshop/README.md) bind the observed public keys to the uploader IDs and signed JARs. Signature verification does not set a trusted author, approve a JAR or grant preload permission.
 
 ### Why not just use the display name?
 
@@ -148,7 +146,7 @@ Users and mod packs should distribute the `.zbs` file together with the JAR. If 
 
 The author keeps a private key locally. This key should not be shared or committed to a repository.
 
-The public key must be present in the bundled signed authors snapshot for ZombieBuddy to verify signatures. The private key signs mod JARs; the public key verifies them.
+The public key must be present in the offline publisher list for ZombieBuddy to verify signatures. The private key signs mod JARs; the public key verifies them.
 
 ---
 
@@ -173,7 +171,7 @@ Common signature failure cases:
 - `YourMod.jar.zbs` is missing.
 - The JAR was rebuilt after signing, but the `.zbs` file was not regenerated.
 - The `.zbs` file belongs to another JAR.
-- The public key is missing from the bundled signed authors snapshot.
+- The public key is missing from the offline publisher list.
 - The public key in the snapshot is malformed.
 - The signer SteamID64 does not match the Workshop item uploader.
 - The author's private key or configured SteamID64 is wrong.
@@ -186,7 +184,7 @@ Common signature failure cases:
 - Sign the final JAR you distribute.
 - Regenerate the `.zbs` file after every JAR rebuild.
 - Distribute `YourMod.jar.zbs` alongside `YourMod.jar`.
-- Verification requires your public key in the bundled signed authors snapshot; this fork has no runtime key fetch or bundled Gradle signing task.
+- Verification requires your public key in the offline publisher list; this fork has no runtime key fetch or bundled Gradle signing task.
 - Do not promise that signing means your mod is "safe". Say that signing lets users verify the JAR came from your author key and was not changed after signing.
 
 For signing mechanics and the `.zbs` format, see [Modding Guide](ModdingGuide.md#signing-your-mod-optional).

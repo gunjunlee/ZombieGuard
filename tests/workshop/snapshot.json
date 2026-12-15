@@ -1,0 +1,111 @@
+{
+  "3619913448": {
+    "findings": {
+      "class:dynamic-class-loading": 8,
+      "class:native-or-env": 8,
+      "yara:szb_dynamic_class_loading": 8
+    },
+    "jars": 2,
+    "lua": 2,
+    "mod": "ZBetterWorkshopUpload",
+    "scan_set_sha256": "d38835e2957fdee2ad48d4d8fb3d43f29f867b16abfb3653f4b9eea59aab4586",
+    "signed": 2,
+    "targets": 21
+  },
+  "3622986450": {
+    "findings": {
+      "class:dynamic-class-loading": 22,
+      "class:native-or-env": 45,
+      "yara:szb_dynamic_class_loading": 22
+    },
+    "jars": 7,
+    "lua": 4,
+    "mod": "ZBBetterFPS",
+    "scan_set_sha256": "72cffaa4119d7fb6d7279fae67cad9d15cdb70c71345677145136ab298661ab3",
+    "signed": 7,
+    "targets": 46
+  },
+  "3684572876": {
+    "findings": {
+      "class:dynamic-class-loading": 10,
+      "class:native-or-env": 18,
+      "yara:szb_dynamic_class_loading": 10
+    },
+    "jars": 2,
+    "lua": 2,
+    "mod": "ZBLuaPerfMon",
+    "scan_set_sha256": "ad466148bfdb323e6fdac904c69f0175d3226fc839e0456638ec0ed7a463ddda",
+    "signed": 2,
+    "targets": 26
+  },
+  "3718604798": {
+    "findings": {
+      "class:dynamic-class-loading": 8,
+      "class:native-or-env": 2,
+      "class:reflection": 4,
+      "yara:szb_dynamic_class_loading": 8
+    },
+    "jars": 2,
+    "lua": 0,
+    "mod": "ZBExhume41",
+    "scan_set_sha256": "36b633969de781731d36da73dc37f72c9a7680b5eaf40e6783ed0f275b1c305f",
+    "signed": 2,
+    "targets": 14
+  },
+  "3809306528": {
+    "findings": {
+      "call:java/lang/ProcessBuilder.start": 2,
+      "call:java/lang/Runtime.addShutdownHook": 1,
+      "call:java/lang/invoke/MethodHandles$Lookup.defineClass": 1,
+      "call:java/net/URL.openConnection": 1,
+      "call:java/nio/file/Files.readAllBytes": 7,
+      "call:java/nio/file/Files.write": 4,
+      "class:dynamic-class-loading": 1210,
+      "class:native-or-env": 420,
+      "class:network": 6,
+      "class:process-exec": 13,
+      "class:reflection": 45,
+      "yara:szb_dynamic_class_loading": 1197,
+      "yara:szb_lua_dangerous": 2,
+      "yara:szb_native_library_load": 2,
+      "yara:szb_network_access": 13,
+      "yara:szb_process_execution": 2
+    },
+    "jars": 1,
+    "lua": 41,
+    "mod": "Viewpoint",
+    "scan_set_sha256": "32f60f530f6617eb63e74304481bfb37468ba0e8929069c03ed6740fbb133fe7",
+    "signed": 1,
+    "targets": 46
+  },
+  "3842343091": {
+    "findings": {
+      "class:dynamic-class-loading": 51,
+      "yara:szb_dynamic_class_loading": 51,
+      "yara:szb_lua_dangerous": 2
+    },
+    "jars": 1,
+    "lua": 7,
+    "mod": "NaturalDrive42",
+    "scan_set_sha256": "91acafd65d8de0de4e830ca53b603ca2e5ed66e93e0742fde2fc737592a595f2",
+    "signed": 0,
+    "targets": 31
+  },
+  "3854597699": {
+    "findings": {
+      "class:dynamic-class-loading": 1,
+      "class:native-or-env": 1,
+      "class:network": 1,
+      "native-library-entry": 2,
+      "yara:szb_dynamic_class_loading": 1,
+      "yara:szb_native_binary": 2,
+      "yara:szb_network_access": 1
+    },
+    "jars": 1,
+    "lua": 0,
+    "mod": "MooGL",
+    "scan_set_sha256": "227636b2aad7a37ee86ee7fee1e78446f6d38c3f416bba0c6208ba2375801f01",
+    "signed": 1,
+    "targets": 12
+  }
+}

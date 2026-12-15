@@ -22,7 +22,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Loads the authors list from the bundled signed snapshot.
+ * Loads the signed legacy snapshot and independently reviewed publisher keys.
  * No remote refresh or local cache override is used; the snapshot is signature-verified before use.
  *
  * <p>File format: JSON object with {@code updated_at}, {@code authors}, and {@code signature} fields.
@@ -79,7 +79,25 @@ public final class KnownAuthors {
             Logger.warn("authors.json: invalid signature in bundled snapshot, ignoring");
             return Collections.emptyMap();
         }
-        return parseAuthorsJSON(body);
+        var identities = parseAuthorsJSON(body);
+        if (identities.isEmpty()) return Collections.emptyMap();
+        // Verified against Workshop uploader profiles and the published JARs.
+        // Signing identities do not populate the user's trusted-author or JAR decisions.
+        addPublisher(identities, 76561198033634624L, "ellu",
+            "6fe350ceef06065e746664edb8d20b18e78f25c82b56707fe1f844b520e26f97");
+        addPublisher(identities, 76561198022059721L, "Tony Kay",
+            "0db36447678fc3cf6cbe3c95684366cf0122b7320a2e8f0af7a9502977b3e726");
+        return identities;
+    }
+
+    private static void addPublisher(Map<SteamID64, AuthorEntry> identities, long id, String name, String key) {
+        var entry = new AuthorEntry();
+        entry.id = new SteamID64(id);
+        entry.name = name;
+        entry.keys = List.of(key);
+        if (identities.putIfAbsent(entry.id, entry) != null) {
+            throw new IllegalStateException("Conflicting publisher identity " + id);
+        }
     }
 
     public static Map<SteamID64, String> loadSteamIdToDisplayName() {

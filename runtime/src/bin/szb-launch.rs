@@ -76,7 +76,7 @@ fn launch(args: &[String]) -> Result<u8> {
         let mut access = vec![game.root.clone()];
         let mut argv = jvm_args(&game, &home)?;
         let mut agent_opts = String::from("policy=prompt,prop_prefix=zb");
-        let mut classpath = vec![game.main_jar.clone()];
+        let mut classpath = vec![PathBuf::from(utf8(&game.main_jar)?)];
         let main = if mode == "test" {
             let suite = require_real_dir(Path::new(&inputs[1]), "test suite")?;
             ensure!(
@@ -84,6 +84,7 @@ fn launch(args: &[String]) -> Result<u8> {
                 "missing test suite"
             );
             access.push(suite.clone());
+            let suite = PathBuf::from(utf8(&suite)?);
             classpath.extend([suite.clone(), suite.join("deps/*")]);
             let patches = require_regular_file(&suite.join("testpatches.jar"), "test patches")?;
             agent_opts.push_str(&format!(

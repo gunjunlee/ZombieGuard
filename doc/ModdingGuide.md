@@ -361,14 +361,14 @@ cp build/libs/YourMod.jar ~/Zomboid/mods/YourMod/[version]/media/java/
 
 ## Signing Your Mod (Optional)
 
-ZombieBuddy supports **ZBS signatures** - Ed25519 cryptographic signatures that verify mod authorship. This fork checks signatures offline using the bundled signed authors snapshot; see [Mod Signing](ModSigning.md) for the trust model and limitations.
+ZombieBuddy supports **ZBS signatures** - Ed25519 cryptographic signatures that verify mod authorship. This fork checks signatures offline using the offline publisher list; see [Mod Signing](ModSigning.md) for the trust model and limitations.
 
 A signed mod consists of:
 
 - `YourMod.jar` - the mod JAR
 - `YourMod.jar.zbs` - the signature sidecar, containing `ZBS`, `SteamID64:<id>`, and `Signature:<128 hex>`
 
-The signer's public key must be present in the bundled signed authors snapshot. There is no runtime key fetch and no bundled Gradle signing task in this fork; if your key is not in the snapshot, signature verification cannot succeed. Unsigned mods remain subject to approval policy.
+The signer's public key must be present in the offline publisher list. There is no runtime key fetch and no bundled Gradle signing task in this fork; if your key is not on the list, signature verification cannot succeed. Unsigned mods remain subject to approval policy.
 
 Keep your private key local and out of the repository. Sign the final JAR, regenerate the `.zbs` sidecar after every rebuild, and distribute it next to the JAR.
 

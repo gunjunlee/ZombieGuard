@@ -9,6 +9,13 @@ MANIFEST = ROOT / "tests" / "security" / "CONTRACT.sha256"
 PROTECTED = [
     ".github/workflows/ci.yml",
     ".github/workflows/triage.yml",
+    ".github/workflows/workshop.yml",
+    "tests/workshop/fetch.sh",
+    "tests/workshop/audit.py",
+    "tests/workshop/snapshot.json",
+    "authors.json",
+    "java/src/main/java/me/zed_0xff/zombie_buddy/KnownAuthors.java",
+    "java/src/main/java/me/zed_0xff/zombie_buddy/ZBSVerifier.java",
     "runtime/Cargo.toml",
     "runtime/Cargo.lock",
     "runtime/src/discover.rs",

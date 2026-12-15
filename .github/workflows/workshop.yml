@@ -1,0 +1,33 @@
+name: Workshop inspection
+
+on:
+  schedule:
+    - cron: "42 6 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workshop-inspection
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: "1.95.0"
+      - run: cargo build --manifest-path runtime/Cargo.toml --locked --bin szb-scan
+      - name: Fetch public Workshop files without login credentials
+        run: bash tests/workshop/fetch.sh "$RUNNER_TEMP/szb-workshop"
+      - name: Compare hashes, signature checks and scanner findings
+        run: python3 tests/workshop/audit.py "$RUNNER_TEMP/szb-workshop/items/steamapps/workshop/content/108600" --check

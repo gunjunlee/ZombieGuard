@@ -40,6 +40,22 @@ class KnownAuthorsTest {
     }
 
     @Test
+    void publishedIdentitiesDoNotAuthorizeUnsignedOrMismatchedInput() throws Exception {
+        var authors = KnownAuthors.loadAuthors();
+        var publisher = new SteamWorkshop.SteamID64(76561198033634624L);
+        var other = new SteamWorkshop.SteamID64(76561198022059721L);
+        assertEquals(1, authors.get(publisher).keys.size());
+        assertEquals(1, authors.get(other).keys.size());
+        var jar = tempDir.resolve("test.jar");
+        var sig = tempDir.resolve("test.jar.zbs");
+        var hash = "0".repeat(64);
+        assertInstanceOf(ZBSVerifier.MissingSignature.class, ZBSVerifier.verify(jar, sig, hash, publisher, authors));
+        Files.writeString(sig, "ZBS\nSteamID64:" + publisher.value() + "\nSignature:" + "0".repeat(128) + "\n");
+        assertInstanceOf(ZBSVerifier.InvalidSignature.class, ZBSVerifier.verify(jar, sig, hash, other, authors));
+        assertInstanceOf(ZBSVerifier.InvalidSignature.class, ZBSVerifier.verify(jar, sig, hash, publisher, authors));
+    }
+
+    @Test
     void loadAuthors_ignoresLocalCacheOverrideAndUsesBundledSnapshot() throws Exception {
         String cache = "{\"updated_at\":\"x\",\"authors\":[{\"id\":1,\"name\":\"A\",\"keys\":[]}],\"signature\":\"00\"}";
         Path cacheFile = tempDir.resolve(KnownAuthors.CACHE_FILE_NAME);

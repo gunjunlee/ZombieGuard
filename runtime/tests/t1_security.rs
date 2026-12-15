@@ -105,7 +105,8 @@ fn high_level_request(
     let fs = req.filesystem.as_mut().unwrap();
     // Deliberately grant execution by removing the executable restriction.
     let exe = opts.exec_target.as_ref().unwrap().canonicalize().unwrap();
-    fs.denied_paths.retain(|p| Path::new(p) != exe);
+    let exe = sandbox::utf8(&exe).unwrap();
+    fs.denied_paths.retain(|p| *p != exe);
     if expose_secret {
         fs.readonly_paths.push(sandbox::utf8(&opts.secret).unwrap());
     }
