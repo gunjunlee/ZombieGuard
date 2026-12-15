@@ -86,7 +86,9 @@ def check_world(exe):
         profile = home / ".zombieguard/profile"
         storage = profile / "mod_storage/zgsavetest"
         storage.mkdir(parents=True)
-        (profile / "options.ini").write_bytes(terms[0].strip() + b"\nfullScreen=false\nwidth=1280\nheight=720\n")
+        # The unattended world must keep ticking if another window takes focus.
+        (profile / "options.ini").write_bytes(
+            terms[0].strip() + b"\nfocusloss=false\nfullScreen=false\nwidth=1280\nheight=720\n")
         agent = home / "Test.jar"
         make_test_agent(exe.parent, agent)
         previous = None

@@ -28,7 +28,9 @@ Only the local ZIP includes the [desktop checker](tests/check_game.py), three Lu
 
 ### Tile packs on reload · 2026-12-16
 
-On the licensed Mac above, a save requiring Erika's Tiles 2.1 hit `Invalid prefix` during `Core.ResetLua`. B42 registered the linked mod directory but checked the resolved media directory. A dependency containing a minimal `common/media/tileGeometry.txt` reproduced the exception with the previous launcher. The fixed agent enumerates the staged directory directly, leaving PZ's validation in place. Both the synthetic dependency and the installed Erika's Tiles 2.1 passed activation, restart, deactivation and a final restart in separate disposable profiles. In a separate temporary world, New and Continue both loaded the installed pack and a container icon. The world, player and marked item matched after restart. The existing player world was not used.
+On the licensed Mac above, a save requiring Erika's Tiles 2.1 hit `Invalid prefix` during `Core.ResetLua`. B42 registered the linked mod directory but checked the resolved media directory. A dependency containing a minimal `common/media/tileGeometry.txt` reproduced the exception with the previous launcher. The fixed agent enumerates the staged directory directly, leaving PZ's validation in place. Both the synthetic dependency and the installed Erika's Tiles 2.1 passed activation, restart, deactivation and a final restart in separate disposable profiles.
+
+The first Continue restored the marked character and item but timed out with exit 71 while the window was inactive. With pause on focus loss disabled only in the temporary test profile, New and Continue each advanced 180 frames and 179 ticks with the installed pack active and a container icon loaded. The world, player and marked item matched after restart and both player databases passed integrity checks. The existing player world and settings were untouched.
 
 ## Credits and compatibility · 2026-12-16
 
