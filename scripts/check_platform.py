@@ -15,13 +15,18 @@ ROOT = Path(__file__).resolve().parents[1]
 def check_session(base, exe, env, work, java):
     tools = Path(os.environ["SZB_TEST_JDK"]) / "bin"
     guard = Path(os.environ["SZB_TEST_FIXTURES"]) / "guard-agent.jar"
-    classes = base / "classes"
-    subprocess.run([tools / "jlink", "--add-modules", "java.instrument", "--output", java.parent.parent],
-                   check=True, timeout=120)
-    subprocess.run([tools / "javac", "-encoding", "UTF-8", "-d", classes,
-                    ROOT / "tests/compat/MainScreenState.java"], check=True, timeout=60)
-    subprocess.run([tools / "jar", "--create", "--file", work / "projectzomboid.jar", "-C", classes, "."],
-                   check=True, timeout=60)
+    jre = java.parents[1]
+    # Windows JDK tools can replace Korean command-line characters with '?'.
+    # Let Python place both outputs at the exact installation paths being tested.
+    subprocess.run([tools / "jlink", "--add-modules", "java.instrument", "--output", "jre"],
+                   cwd=base, check=True, timeout=120)
+    subprocess.run([tools / "javac", "-encoding", "UTF-8", "-d", "classes",
+                    ROOT / "tests/compat/MainScreenState.java"], cwd=base, check=True, timeout=60)
+    subprocess.run([tools / "jar", "--create", "--file", "fixture.jar", "-C", "classes", "."],
+                   cwd=base, check=True, timeout=60)
+    jre.parent.mkdir(parents=True, exist_ok=True)
+    (base / "jre").rename(jre)
+    (base / "fixture.jar").replace(work / "projectzomboid.jar")
     home = base / "user"
     home.mkdir()
     env.update(HOME=str(home), USERPROFILE=str(home))
