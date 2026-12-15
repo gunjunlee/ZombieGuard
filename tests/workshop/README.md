@@ -5,7 +5,7 @@ Two independent SteamCMD downloads from the official Workshop yielded the same [
 | Workshop item | JAR signatures verified | Observations |
 | --- | ---: | --- |
 | [Project Viewpoint](https://steamcommunity.com/sharedfiles/filedetails/?id=3809306528) 0.1.7.1 | 1/1 | Build 42.22–42.23, ZombieBuddy ≥2.3.0. Process references occur in Java version and GPU diagnostics. HTTP access occurs in the add-on downloader. File access includes settings, caches and a launcher configuration update path. Add-on code defines classes. |
-| [MooGL](https://steamcommunity.com/sharedfiles/filedetails/?id=3854597699) 0.7.0 | 1/1 | Requires preload and two native libraries. The sidecar covers the loader JAR. Native libraries require separate review. |
+| [MooGL](https://steamcommunity.com/sharedfiles/filedetails/?id=3854597699) 0.7.0 | 1/1 | Requires preload and two native libraries. The sidecar covers the loader JAR. Both arm64 libraries have ad hoc code signatures with no Team ID. Verify the libraries separately. |
 | [Zed’s Better FPS](https://steamcommunity.com/sharedfiles/filedetails/?id=3622986450) | 7/7 | Includes several game and loader versions. Class loading indicators require context. |
 | [ZBLuaPerfMon](https://steamcommunity.com/sharedfiles/filedetails/?id=3684572876) | 2/2 | Class references include compiler-generated bootstrap methods. Logging uses file APIs. |
 | [Exhume 41](https://steamcommunity.com/sharedfiles/filedetails/?id=3718604798) | 2/2 | Preload required. Also declares ZModUnbork. |

@@ -171,6 +171,17 @@ native_path() {
   fi
 }
 
+if [ "${SZB_TEST_METAL:-0}" = "1" ]; then
+  if [ "$OS" != Darwin ]; then
+    echo "BLOCKED: Metal requires macOS" >&2
+    exit 78
+  fi
+  export SZB_TEST_MXC=1
+  export SZB_TEST_METAL_LIB="$COMPAT_TMP/native_metal.dylib"
+  /usr/bin/clang -dynamiclib -fobjc-arc -framework Metal -framework Foundation \
+    -I"$JDK_INC" -I"$JDK_INC/darwin" "$COMPAT/native_metal.m" -o "$SZB_TEST_METAL_LIB"
+fi
+
 if [ "${SZB_TEST_MXC:-0}" = "1" ]; then
   export SZB_TEST_MXC=1
   export SZB_TEST_JDK="$(native_path "$JDK_HOME")"

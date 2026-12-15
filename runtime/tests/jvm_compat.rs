@@ -11,16 +11,20 @@ use std::{net::TcpListener, path::Path};
 #[test]
 #[ignore = "requires explicit JDK fixtures"]
 fn jvm_compat_inside_mxc() -> Result<()> {
-    run_in_sandbox(false)
+    run_in_sandbox(false, "SZB_TEST_NATIVE_LIB")
 }
 
 #[test]
 #[ignore = "requires explicit JDK fixtures"]
 fn jvm_compat_with_game_ui_policy() -> Result<()> {
-    run_in_sandbox(true)
+    run_in_sandbox(true, "SZB_TEST_NATIVE_LIB")?;
+    if std::env::var("SZB_TEST_METAL").as_deref() == Ok("1") {
+        run_in_sandbox(true, "SZB_TEST_METAL_LIB")?;
+    }
+    Ok(())
 }
 
-fn run_in_sandbox(gui: bool) -> Result<()> {
+fn run_in_sandbox(gui: bool, library: &str) -> Result<()> {
     ensure!(std::env::var("SZB_TEST_MXC")? == "1");
     // setup-java may expose the trusted tool cache through a version symlink.
     let jdk = std::fs::canonicalize(std::env::var("SZB_TEST_JDK")?)?;
@@ -33,7 +37,7 @@ fn run_in_sandbox(gui: bool) -> Result<()> {
         java.starts_with(&jdk),
         "JDK executable outside installation"
     );
-    let native = require_regular_file(Path::new(&std::env::var("SZB_TEST_NATIVE_LIB")?), "JNI")?;
+    let native = require_regular_file(Path::new(&std::env::var(library)?), "JNI")?;
     let probe = Path::new(env!("CARGO_BIN_EXE_szb-probe"));
 
     let temp = tempfile::tempdir()?;
@@ -99,6 +103,9 @@ fn run_in_sandbox(gui: bool) -> Result<()> {
         "HotProbe::hotSum",
     ] {
         ensure!(log.contains(marker), "missing {marker:?}\n{log}");
+    }
+    if library == "SZB_TEST_METAL_LIB" {
+        ensure!(log.contains("METAL_COMPUTE_OK"), "missing Metal evidence");
     }
     Ok(())
 }

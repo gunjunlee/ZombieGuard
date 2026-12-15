@@ -129,3 +129,9 @@ jobs:
         env:
           SZB_TEST_MXC: "1"
         run: bash scripts/ci-java.sh
+      - name: Verify Metal compute through sandboxed JNI
+        if: runner.os == 'macOS' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+        shell: bash
+        env:
+          SZB_TEST_METAL: "1"
+        run: bash scripts/ci-java.sh

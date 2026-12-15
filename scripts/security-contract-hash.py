@@ -31,6 +31,7 @@ PROTECTED = [
     "runtime/tests/t1_security.rs",
     "runtime/tests/jvm_compat.rs",
     "tests/compat/SandboxJvmDriver.java",
+    "tests/compat/native_metal.m",
     "scripts/ci-java.sh",
     "scripts/triage.py",
     "tests/test_triage.py",
