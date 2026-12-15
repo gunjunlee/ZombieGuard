@@ -42,11 +42,9 @@ import zombie.network.DesktopBrowser;
 
 final class ImguiApprovalDialog {
     private static final String DATE_FORMAT = "yyyy-MM-dd";
-    private static final String PRELOAD_NOTICE = "[Preload]";
-    private static final String PRELOAD_TOOLTIP = String.join("\n",
-            "This mod wants ZombieBuddy to load its Java code during agent startup on the next launch.",
-            "Preloaded mods run before normal Project Zomboid mod loading.",
-            "This lets the mod hook earlier game code that is otherwise already loaded.");
+    private static final String PRELOAD_NOTICE = "[Restart needed]";
+    private static final String PRELOAD_TOOLTIP =
+            "This mod needs to start before the game. Restart approvals are unavailable in this version.";
     private static final int ROW_OK                     = ImColor.rgba(60, 110, 60, 80);
     private static final int ROW_BAD                    = ImColor.rgba(130, 55, 55, 95);
     private static final int STEAM_BAN_NO               = ImColor.rgb(0, 170, 70);
@@ -143,14 +141,14 @@ final class ImguiApprovalDialog {
                 0.5f,
                 0.5f);
         ImGui.pushStyleVar(ImGuiStyleVar.WindowTitleAlign, 0.5f, 0.5f);
-        boolean visible = ImGui.begin("ZombieBuddy Java Mod Approval", open, ImGuiWindowFlags.NoCollapse);
+        boolean visible = ImGui.begin("ZombieGuard · Allow mods?", open, ImGuiWindowFlags.NoCollapse);
         ImGui.popStyleVar();
         if (!visible) {
             ImGui.end();
             return;
         }
         drawWindowIconOverlay();
-        centeredText("Review each Java mod before allowing it to load.");
+        centeredText("Allow only mods you trust.");
         ImGui.separator();
 
         if (ImGui.beginChild("##zb-imgui-approval-scroll", 0.0f, scaled(TABLE_SCROLL_H), true)) {
@@ -176,9 +174,9 @@ final class ImguiApprovalDialog {
     }
 
     private void drawBottomActions() {
-        String forceDialogHint = "Hold Shift during game load to force-show this dialog";
-        String persistLabel = "Save decisions to disk (persist across game launches)";
-        String persistTooltip = "When disabled, choices apply only to this game launch.";
+        String forceDialogHint = "Hold Shift while loading to review mods.";
+        String persistLabel = "Keep choices until the game closes";
+        String persistTooltip = "All choices are cleared when you exit the game.";
         String cancelLabel = "Cancel";
         String okLabel = "OK";
 

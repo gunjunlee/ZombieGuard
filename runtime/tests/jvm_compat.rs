@@ -50,7 +50,7 @@ fn run_in_sandbox(gui: bool, library: &str) -> Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     opts.network_target = Some(listener.local_addr()?);
     let home = opts.root.join("allowed");
-    let argv = [
+    let mut argv = vec![
         utf8(&java)?,
         "-Djava.awt.headless=true".into(),
         "--enable-native-access=ALL-UNNAMED".into(),
@@ -65,6 +65,9 @@ fn run_in_sandbox(gui: bool, library: &str) -> Result<()> {
         utf8(&files.join("classes"))?,
         "compat.SandboxJvmDriver".into(),
     ];
+    if library == "SZB_TEST_METAL_LIB" {
+        argv.insert(1, "-XstartOnFirstThread".into());
+    }
     let access = GameAccess {
         java: &java,
         readonly: &[
@@ -76,6 +79,8 @@ fn run_in_sandbox(gui: bool, library: &str) -> Result<()> {
         ],
         cwd: &home,
         gui,
+        profile: None,
+        session: None,
     };
     let req = sandbox::verified_jvm(probe, &opts, &access, &argv, Some(60_000))?;
     let result = v1::run(req, Default::default())?;
@@ -106,6 +111,7 @@ fn run_in_sandbox(gui: bool, library: &str) -> Result<()> {
     }
     if library == "SZB_TEST_METAL_LIB" {
         ensure!(log.contains("METAL_COMPUTE_OK"), "missing Metal evidence");
+        ensure!(log.contains("WINDOW_ONSCREEN_OK"), "missing visible window");
     }
     Ok(())
 }

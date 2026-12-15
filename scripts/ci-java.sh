@@ -26,8 +26,14 @@ if [ "${MAJOR:-0}" -lt 25 ]; then
 fi
 
 OS="$(uname -s)"
+if [ "$OS" = Linux ]; then
+  export LC_ALL=C.UTF-8
+fi
 COMPAT_TMP="$(mktemp -d "${TMPDIR:-/tmp}/zb-compat.XXXXXX")"
 trap 'rm -rf "$COMPAT_TMP"' EXIT
+
+"$JAVAC" -encoding UTF-8 -d "$COMPAT_TMP/ui" "$ROOT/launcher/Launcher.java" "$ROOT/tests/LauncherTest.java"
+"$JAVA" -Djava.awt.headless=true -cp "$COMPAT_TMP/ui" LauncherTest
 
 case "$OS" in
   MINGW*|MSYS*|CYGWIN*)
@@ -90,6 +96,15 @@ MF
 
 "$CC" $CFLAGS -I"$JDK_INC" -I"$JDK_INC/$PLATFORM_INC" -o "$LIB" "$COMPAT/native_math.c"
 
+if [ "${SZB_TEST_DESKTOP:-0}" = 1 ]; then
+  child="$COMPAT_TMP/Play Child"
+  if [ "$PLATFORM_INC" = win32 ]; then child="$child.exe"; fi
+  "$CC" -O2 "$COMPAT/play_child.c" -o "$child"
+  "$JAVAC" -encoding UTF-8 -cp "$COMPAT_TMP/ui" -d "$COMPAT_TMP/ui" "$ROOT/tests/DesktopTest.java"
+  cp "$ROOT/42/icon_beta_128.png" "$ROOT/launcher/landscape.png" "$COMPAT_TMP/ui/"
+  "$JAVA" -Djava.awt.headless=false -cp "$COMPAT_TMP/ui" DesktopTest "$child" "$COMPAT_TMP"
+fi
+
 expect_guard_exit_70() {
   local out="$1"
   shift
@@ -102,7 +117,7 @@ expect_guard_exit_70() {
     cat "$out" >&2
     exit 1
   fi
-  if ! grep -q "Start with szb-launch" "$out"; then
+  if ! grep -Fq "[ZombieGuard] Close the game and start it from ZombieGuard. The safety check failed." "$out"; then
     echo "FAIL: SandboxGuard rejection message missing" >&2
     cat "$out" >&2
     exit 1
@@ -178,7 +193,7 @@ if [ "${SZB_TEST_METAL:-0}" = "1" ]; then
   fi
   export SZB_TEST_MXC=1
   export SZB_TEST_METAL_LIB="$COMPAT_TMP/native_metal.dylib"
-  /usr/bin/clang -dynamiclib -fobjc-arc -framework Metal -framework Foundation \
+  /usr/bin/clang -dynamiclib -fobjc-arc -framework Metal -framework AppKit \
     -I"$JDK_INC" -I"$JDK_INC/darwin" "$COMPAT/native_metal.m" -o "$SZB_TEST_METAL_LIB"
 fi
 
@@ -189,7 +204,14 @@ if [ "${SZB_TEST_MXC:-0}" = "1" ]; then
   export SZB_TEST_NATIVE_LIB="$LIB_FOR_JAVA"
   MANIFEST="$(native_path "$ROOT/runtime/Cargo.toml")"
   echo "== Running sandboxed JVM integration under MXC"
-  cargo test --locked --manifest-path "$MANIFEST" --test jvm_compat -- --ignored --test-threads=1
+  result=0
+  cargo test --locked --manifest-path "$MANIFEST" --test jvm_compat -- --ignored --test-threads=1 || result=$?
+  if [ "${SZB_TEST_METAL:-0}" != 1 ]; then
+    python=python3
+    if [ "$PLATFORM_INC" = win32 ]; then python=python; fi
+    "$python" "$ROOT/scripts/check_platform.py" --session || result=$?
+  fi
+  if [ "$result" != 0 ]; then exit "$result"; fi
 fi
 
 echo "ALL JAVA COMPAT TESTS PASSED"

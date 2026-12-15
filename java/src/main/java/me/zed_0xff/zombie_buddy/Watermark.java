@@ -112,7 +112,7 @@ public final class Watermark {
     }
 
     private static void draw() {
-        String base = ZombieBuddy.getFullVersionString() + " loaded";
+        String base = "ZombieGuard";
         String newVersion = SelfUpdater.getNewVersion();
 
         var font     = UIFont.Small;
@@ -159,11 +159,8 @@ public final class Watermark {
                         ))
             .toList();
 
-        String prefix = (mods.size() == 0 ? "No" : mods.size()) + " active Java mods";
-        if (mods.isEmpty()) {
-            drawGreen(font, textMgr, textX, textY, prefix);
-            return;
-        }
+        if (mods.isEmpty()) return;
+        String prefix = "Mods";
 
         int maxW = Math.max(80, Core.getInstance().getScreenWidth() - textX - 4);
         ArrayList<TextSegment> line = new ArrayList<>();
@@ -171,7 +168,7 @@ public final class Watermark {
         boolean lineHasMod = false;
         line.add(TextSegment.green(lineText));
         for (var mod : mods) {
-            String idText = mod.id() + (mod.flags().has(MF_PRELOAD) ? " (preload)" : "");
+            String idText = mod.id();
             String text = (lineHasMod ? ", " : "") + idText;
             String candidate = lineText + text;
             if (lineHasMod && textMgr.MeasureStringX(font, candidate) > maxW) {

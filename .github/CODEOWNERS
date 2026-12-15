@@ -9,5 +9,7 @@
 /tests/ @gunjunlee
 /runtime/ @gunjunlee
 /java/ @gunjunlee
+/launcher/ @gunjunlee
+/workshop/ @gunjunlee
 /42/ @gunjunlee
 /Rakefile @gunjunlee

@@ -711,6 +711,7 @@ public class Loader {
     }
 
     public static void loadMods(List<String> mods) {
+        if (Agent.arguments.containsKey("mod_catalog")) ModCatalog.prepare(mods);
         ArrayList<JavaModInfo> jModInfos = new ArrayList<>();
         ArrayList<String> jModIds = new ArrayList<>();
         HashSet<String> processedIds = new HashSet<>();

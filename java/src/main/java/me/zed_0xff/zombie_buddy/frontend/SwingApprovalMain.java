@@ -136,7 +136,7 @@ public final class SwingApprovalMain {
             }
         }
         final boolean showTrustColumn = shouldShowTrustColumn(entries, authorsWithBannedMods);
-        JFrame frame = new JFrame("ZombieBuddy — Java mod approval");
+        JFrame frame = new JFrame("ZombieGuard · Allow mods?");
         frame.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
         frame.addWindowListener(new WindowAdapter() {
             @Override
@@ -401,7 +401,7 @@ public final class SwingApprovalMain {
         JLabel trustNotice = new JLabel(
             "<html><small><i>\"Trust author\" means all mods by that author are auto-allowed while their digital signature remains valid and the mod is not banned.</i></small></html>");
         trustNotice.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JCheckBox savePersist = new JCheckBox("Save decisions to disk (persist across game launches)", false);
+        JCheckBox savePersist = new JCheckBox("Keep choices until the game closes", false);
         savePersist.setHorizontalTextPosition(SwingConstants.LEADING);
 
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));

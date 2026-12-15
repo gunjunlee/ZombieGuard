@@ -25,6 +25,7 @@ REPAIR_STEPS = {
 
 NON_REPAIR_STEPS = {
     "Format": "format check failure (not eligible)",
+    "Check game discovery and notices": "platform check failure (not eligible)",
 }
 
 UNKNOWN_RESPONSE = "Unknown or empty jobs response (not eligible)."
@@ -76,7 +77,7 @@ def triage(raw):
                 if isinstance(key, str) and key in REPAIR_STEPS:
                     message = REPAIR_STEPS[key]
                 else:
-                    message = NON_REPAIR_STEPS["Format"] if key == "Format" else UNRECOGNIZED_STEP
+                    message = NON_REPAIR_STEPS.get(key, UNRECOGNIZED_STEP) if isinstance(key, str) else UNRECOGNIZED_STEP
                     repair = False
                 lines.append(f"- {name}: {message}")
     return list(dict.fromkeys(lines)) or [NO_FAILED_JOBS], bool(lines) and repair

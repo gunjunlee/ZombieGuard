@@ -1,14 +1,18 @@
-//! Single offline entry point for the game and licensed tests.
+//! Single entry point for the game and licensed tests.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 use anyhow::{Context, Result, bail, ensure};
 use mxc_sdk::v1::{self, WaitResult};
 use secure_zombie_buddy::{
     discover::{GameInstall, discover_game},
-    integrity::{open_regular, require_real_dir, require_regular_file, sha256_bytes},
+    integrity::{open_regular, require_real_dir, require_regular_file, sha256_bytes, sha256_file},
+    multiplayer::Session,
+    play::{self, Profile},
     policy::ScanPolicy,
     probe::prepare_fixtures,
     sandbox::{self, GameAccess, utf8},
     scanner::scan_paths,
 };
+use serde::Deserialize;
 use std::{
     fs,
     net::TcpListener,
@@ -16,32 +20,172 @@ use std::{
     process::ExitCode,
 };
 
+#[path = "szb-launch/catalog.rs"]
+mod catalog;
+
+const UPSTREAM_WORKSHOP_ID: u64 = 3619862853;
+const MAX_WORKSHOP_CONFIG_BYTES: u64 = 4096;
+const MAX_AGENT_BYTES: u64 = 256 * 1024 * 1024;
+const AGENT_OPTIONS: &str = "policy=prompt,allow_unsigned_mods=false,prop_prefix=zb";
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum PackageConfig {
+    Workshop {
+        publishedfileid: u64,
+        agent_sha256: String,
+    },
+    Local {
+        local: bool,
+        agent_sha256: String,
+    },
+}
+
+impl PackageConfig {
+    fn agent_sha256(&self) -> &str {
+        match self {
+            Self::Workshop { agent_sha256, .. } | Self::Local { agent_sha256, .. } => agent_sha256,
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match launch(&args) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
-            eprintln!("ZombieBuddy blocked: {error:#}");
+            eprintln!("ZombieGuard blocked: {error:#}");
             ExitCode::FAILURE
         }
     }
 }
 
-fn launch(args: &[String]) -> Result<u8> {
-    let (mode, inputs) = args
-        .split_first()
-        .context("expected discover, probe, smoke, run or test")?;
-    match mode.as_str() {
-        "discover" if inputs.is_empty() => {
-            println!("{}", serde_json::to_string_pretty(&discover_game()?)?);
-            return Ok(0);
+fn launcher(steam: bool) -> Result<u8> {
+    let exe = std::env::current_exe()?;
+    let ui = require_regular_file(&exe.with_file_name("launcher-ui.jar"), "launcher UI")?;
+    let expected =
+        option_env!("SZB_UI_SHA256").context("Build the GUI with scripts/build-launcher.sh")?;
+    ensure!(sha256_file(&ui)? == expected, "launcher UI hash mismatch");
+    let game = discover_game()?;
+    // The trusted desktop process has no game or Workshop classes on its classpath.
+    let mut cmd = std::process::Command::new(&game.java);
+    cmd.current_dir(ui.parent().context("missing UI directory")?)
+        .args([
+            "-Xmx192m",
+            "-Dapple.awt.application.name=ZombieGuard",
+            "-jar",
+        ])
+        .arg(utf8(&ui)?)
+        .arg(utf8(&exe)?)
+        .arg(utf8(steam_library(&game.root)?)?)
+        .arg(game.steam_build_id.as_deref().unwrap_or_default());
+    if steam {
+        cmd.arg("steam");
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // Keep the desktop language while making Java paths work in a C locale.
+        if matches!(std::env::var("LC_ALL").as_deref(), Ok("C" | "POSIX")) {
+            cmd.env_remove("LC_ALL");
         }
-        "probe" if inputs.is_empty() => (),
-        "run" | "smoke" if !inputs.is_empty() => (),
-        "test" if inputs.len() == 2 => (),
+        cmd.env("LC_CTYPE", "C.UTF-8");
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW for java.exe
+    }
+    for key in [
+        // Steam's overlay has crashed the launcher's Metal-backed Swing window.
+        #[cfg(target_os = "macos")]
+        "DYLD_INSERT_LIBRARIES",
+        "CLASSPATH",
+        "JAVA_TOOL_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "_JAVA_OPTIONS",
+    ] {
+        cmd.env_remove(key);
+    }
+    // Keep Steam's tracked PID on the process that handles the macOS Quit event.
+    #[cfg(unix)]
+    if steam {
+        use std::os::unix::process::CommandExt;
+        return Err(cmd.exec().into());
+    }
+    Ok(if cmd.status()?.success() { 0 } else { 1 })
+}
+
+fn parse_args(args: &[String]) -> Result<(&str, &[String])> {
+    let (mode, inputs) = args.split_first().context("expected a command")?;
+    let mode = mode.as_str();
+    let plain_inputs = || inputs.iter().all(|input| !input.starts_with('-'));
+    match mode {
+        // Steam appends the original game command. Never run it or import its flags.
+        "steam" => return Ok((mode, &[])),
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        "backup" if inputs.is_empty() => {}
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        "restore" if inputs.len() == 1 && plain_inputs() => {}
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        "import"
+            if matches!(
+                inputs.first().map(String::as_str),
+                Some("settings" | "worlds")
+            ) && plain_inputs() => {}
+        "ready" | "discover" | "probe" | "clear-mods" if inputs.is_empty() => {}
+        "run" | "smoke" if !inputs.is_empty() && plain_inputs() => {}
+        "test" if inputs.len() == 2 && plain_inputs() => {}
+        "play" | "play-smoke" if plain_inputs() => {}
+        "multiplayer" if !inputs.is_empty() && plain_inputs() => {}
+        "play-ui" if inputs.len() >= 2 && plain_inputs() => {}
+        "multiplayer-ui" if inputs.len() >= 3 && plain_inputs() => {}
+        "render-test" if inputs.len() == 1 && plain_inputs() => {}
         _ => bail!(
-            "usage: szb-launch discover | probe | (run|smoke) AGENT.jar [MOD_DIR ...] | test AGENT.jar SUITE_DIR"
+            "usage: szb-launch steam %command% | [play|multiplayer IPv4[:PORT]|play-smoke] [MOD_DIR ...] | ready | discover | probe | backup | restore ID | import (settings|worlds) [MODE/WORLD ...] | render-test FIXTURE | (run|smoke) AGENT.jar [MOD_DIR ...] | test AGENT.jar SUITE_DIR"
         ),
+    }
+    Ok((mode, inputs))
+}
+
+fn launch(args: &[String]) -> Result<u8> {
+    if args.is_empty() {
+        return launcher(false);
+    }
+    let (mode, inputs) = parse_args(args)?;
+    if mode == "steam" {
+        return launcher(true);
+    }
+    if mode == "clear-mods" {
+        Profile::open(false)?.clear_mods()?;
+        return Ok(0);
+    }
+    // Start watching before staging mods. A cancelled launch must not start a game later.
+    let stop = matches!(mode, "play-ui" | "multiplayer-ui").then(|| {
+        std::thread::spawn(|| {
+            let _ = std::io::Read::read(&mut std::io::stdin(), &mut [0u8]);
+        })
+    });
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if matches!(mode, "backup" | "restore" | "import") {
+        let profile = Profile::open(false)?;
+        let id = match mode {
+            "restore" => profile.restore(&inputs[0])?,
+            "import" => profile.import_with_progress(
+                inputs[0] == "settings",
+                &inputs[1..],
+                |phase, percent| {
+                    use std::io::Write;
+                    let _ = writeln!(std::io::stderr(), "ZG_PROGRESS {phase} {percent}");
+                },
+            )?,
+            _ => profile.backup()?,
+        };
+        println!("{id}");
+        return Ok(0);
+    }
+    if mode == "discover" {
+        println!("{}", serde_json::to_string_pretty(&discover_game()?)?);
+        return Ok(0);
     }
     let platform = sandbox::platform_support();
     if !platform.supported {
@@ -65,18 +209,71 @@ fn launch(args: &[String]) -> Result<u8> {
     )?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     opts.network_target = Some(listener.local_addr()?);
+    if mode == "ready" {
+        let game = discover_game()?;
+        let exe = std::env::current_exe()?;
+        let (agent, config) = resolve_agent(&game.root, &exe.with_file_name("workshop.json"))?;
+        let staging = opts.root.join("readonly");
+        install_agent(&staging, &agent, Some(config.agent_sha256()))?;
+        let access = GameAccess {
+            java: &game.java,
+            readonly: std::slice::from_ref(&game.root),
+            cwd: &game.working_dir,
+            gui: true,
+            profile: None,
+            session: None,
+        };
+        let mut request = sandbox::request(&probe, &opts, Some(&access))?;
+        let hash = sha256_bytes(format!("{request:?}").as_bytes());
+        sandbox::verify(&mut request, &hash)?;
+        println!("ready");
+        return Ok(0);
+    }
     let mut request = if mode == "probe" {
         sandbox::request(&probe, &opts, None)?
     } else {
         let game = discover_game()?;
-        let agent = require_regular_file(Path::new(&inputs[0]), "agent JAR")?;
+        let multiplayer = matches!(mode, "multiplayer" | "multiplayer-ui");
+        let packaged =
+            multiplayer || matches!(mode, "play" | "play-ui" | "play-smoke" | "render-test");
+        let smoke = matches!(mode, "smoke" | "play-smoke");
+        let run_mode = multiplayer || matches!(mode, "run" | "play" | "play-ui");
+        let (agent, expected_hash) = if packaged {
+            let exe = std::env::current_exe()?;
+            let (agent, config) = resolve_agent(&game.root, &exe.with_file_name("workshop.json"))?;
+            (agent, Some(config.agent_sha256().to_owned()))
+        } else {
+            (
+                require_regular_file(Path::new(&inputs[0]), "agent JAR")?,
+                None,
+            )
+        };
         let home = opts.root.join("allowed");
         let staging = opts.root.join("readonly");
-        let jar = install_agent(&staging, &agent)?;
+        let jar = install_agent(&staging, &agent, expected_hash.as_deref())?;
         let mut access = vec![game.root.clone()];
-        let mut argv = jvm_args(&game, &home)?;
-        let mut agent_opts = String::from("policy=prompt,prop_prefix=zb");
+        let (heap, display, inputs) = if stop.is_some() {
+            let (heap, display) = launch_settings(&inputs[0], &inputs[1])?;
+            (heap, display, &inputs[2..])
+        } else {
+            (6144, None, inputs)
+        };
+        let mut argv = jvm_args(&game, &home, heap)?;
+        let mut agent_opts = String::from(AGENT_OPTIONS);
+        if stop.is_some() {
+            agent_opts.push_str(",launcher_stop");
+        }
+        let (session, inputs) = if multiplayer {
+            let session = Session::new(&inputs[0]).context("cannot set up multiplayer")?;
+            agent_opts.push_str(&session.agent_args());
+            (Some(session), &inputs[1..])
+        } else {
+            (None, inputs)
+        };
         let mut classpath = vec![PathBuf::from(utf8(&game.main_jar)?)];
+        let mut profile = None;
+        let mut catalog = catalog::Catalog::default();
+        let zomboid = home.join("Zomboid");
         let main = if mode == "test" {
             let suite = require_real_dir(Path::new(&inputs[1]), "test suite")?;
             ensure!(
@@ -93,20 +290,38 @@ fn launch(args: &[String]) -> Result<u8> {
             ));
             "PatchedSuite"
         } else {
-            let ids = stage_mods(&staging.join("mods"), &inputs[1..])?;
-            let zomboid = home.join("Zomboid");
+            let mod_inputs = if packaged { inputs } else { &inputs[1..] };
+            let mut ids = stage_mods(&staging.join("mods"), mod_inputs, &mut catalog.budget)?;
             fs::create_dir(&zomboid)?;
+            if run_mode {
+                let store = Profile::open(multiplayer).context("cannot open play profile")?;
+                store
+                    .attach(&zomboid)
+                    .context("cannot restore play profile")?;
+                if stop.is_some() {
+                    let user = std::env::home_dir().context("user home unavailable")?;
+                    catalog.discover(
+                        &user,
+                        steam_library(&game.root)?,
+                        &staging.join("mods"),
+                        &ids,
+                    )?;
+                    if staging.join("catalog.txt").is_file() {
+                        agent_opts.push_str(",mod_catalog");
+                        catalog.restore(&mut ids, &store.active_mods()?);
+                    }
+                }
+                profile = Some(store);
+            }
             let mods = zomboid.join("mods");
             fs::create_dir(&mods)?;
-            if !ids.is_empty() {
-                let mut list = String::from("VERSION = 1,\n\nmods\n{\n    mod = ZombieBuddy,\n");
-                for id in &ids {
-                    list.push_str(&format!("    mod = {id},\n"));
-                }
-                list.push_str("}\n\nmaps\n{\n}\n");
-                fs::write(mods.join("default.txt"), list)?;
-                fs::write(mods.join("reset-mods-42_00.txt"), "")?;
+            let mut list = String::from("VERSION = 1,\n\nmods\n{\n    mod = ZombieBuddy,\n");
+            for id in &ids {
+                list.push_str(&format!("    mod = {id},\n"));
             }
+            list.push_str("}\n\nmaps\n{\n}\n");
+            fs::write(mods.join("default.txt"), list)?;
+            fs::write(mods.join("reset-mods-42_00.txt"), "")?;
             for entry in fs::read_dir(staging.join("mods"))? {
                 let entry = entry?;
                 let link = mods.join(entry.file_name());
@@ -115,11 +330,15 @@ fn launch(args: &[String]) -> Result<u8> {
                 #[cfg(windows)]
                 std::os::windows::fs::symlink_dir(entry.path(), link)?;
             }
-            if mode == "smoke" {
-                fs::write(
-                    zomboid.join("options.ini"),
-                    "fullscreen=false\nwidth=1280\nheight=720\n",
-                )?;
+            let options = zomboid.join("options.ini");
+            if let Some(settings) = display {
+                play::set_display(&options, &settings)?;
+            } else if (smoke || mode == "render-test" || cfg!(target_os = "macos"))
+                && !options.try_exists()?
+            {
+                fs::write(options, "fullScreen=false\nwidth=1280\nheight=720\n")?;
+            }
+            if smoke {
                 agent_opts.push_str(",exit_after_game_init");
             }
             "zombie.gameStates.MainScreenState"
@@ -137,13 +356,30 @@ fn launch(args: &[String]) -> Result<u8> {
             readonly: &access,
             cwd: &game.working_dir,
             gui: mode != "test",
+            profile: profile.as_ref(),
+            session: session.as_ref(),
         };
-        let timeout = if mode == "run" { None } else { Some(120_000) };
+        let timeout = if run_mode { None } else { Some(120_000) };
         let req = sandbox::verified_jvm(&probe, &opts, &game_access, &argv, timeout)?;
-        if mode == "run" {
-            eprintln!("Experimental session. Saves are temporary and removed at exit.");
+        let interactive = stop.is_some();
+        let start = || run(req, mode, stop, &mut catalog, &opts.root);
+        #[cfg(target_os = "macos")]
+        let start = || match &session {
+            Some(mp) => mp.run(start),
+            None => start(),
+        };
+        let code = start()?;
+        if code == 0
+            && let Some(store) = profile
+        {
+            if interactive {
+                store.save_active_mods(&zomboid, |id| catalog.loaded(id))?;
+            }
+            store
+                .finish(&zomboid)
+                .context("cannot save play settings")?;
         }
-        return run(req, mode);
+        return Ok(code);
     };
     let hash = sha256_bytes(format!("{request:?}").as_bytes());
     let report = sandbox::verify(&mut request, &hash)?;
@@ -151,7 +387,28 @@ fn launch(args: &[String]) -> Result<u8> {
     Ok(0)
 }
 
-fn jvm_args(game: &GameInstall, home: &Path) -> Result<Vec<String>> {
+// Only fixed choices from the desktop UI can reach the game.
+fn launch_settings(memory: &str, display: &str) -> Result<(u32, Option<String>)> {
+    let gb = memory.parse::<u32>().context("invalid memory setting")?;
+    ensure!(
+        (2..=32).contains(&gb) && gb.to_string() == memory,
+        "invalid memory setting"
+    );
+    let screen = match display {
+        "auto" => None,
+        "fullscreen" => Some("fullScreen=true\n".into()),
+        "1280x720" | "1600x900" | "1920x1080" => {
+            let (width, height) = display.split_once('x').context("invalid display size")?;
+            Some(format!(
+                "fullScreen=false\nwidth={width}\nheight={height}\n"
+            ))
+        }
+        _ => bail!("invalid display setting"),
+    };
+    Ok((gb * 1024, screen))
+}
+
+fn jvm_args(game: &GameInstall, home: &Path, heap: u32) -> Result<Vec<String>> {
     let mut argv = vec![
         utf8(&game.java)?,
         "-Djava.awt.headless=true".into(),
@@ -159,7 +416,7 @@ fn jvm_args(game: &GameInstall, home: &Path) -> Result<Vec<String>> {
         "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED".into(),
         "-Dzomboid.steam=0".into(),
         "-XX:-CreateCoredumpOnCrash".into(),
-        "-Xmx6144m".into(),
+        format!("-Xmx{heap}m"),
         "-XX:+UseZGC".into(),
         format!("-Djava.library.path={}", utf8(&game.native_dir)?),
         format!("-Duser.home={}", utf8(home)?),
@@ -171,11 +428,124 @@ fn jvm_args(game: &GameInstall, home: &Path) -> Result<Vec<String>> {
     Ok(argv)
 }
 
-fn install_agent(staging: &Path, agent: &Path) -> Result<PathBuf> {
+fn read_package_config(path: &Path) -> Result<PackageConfig> {
+    use std::io::Read;
+    let path = require_regular_file(path, "workshop.json")?;
+    let file = open_regular(&path)?;
+    let size = file.metadata()?.len();
+    ensure!(
+        size > 0 && size <= MAX_WORKSHOP_CONFIG_BYTES,
+        "workshop.json is empty or too large"
+    );
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.take(size + 1).read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 == size,
+        "workshop.json changed while reading"
+    );
+    let config: PackageConfig = serde_json::from_slice(&bytes).context("invalid workshop.json")?;
+    match config {
+        PackageConfig::Workshop {
+            publishedfileid: 0 | UPSTREAM_WORKSHOP_ID,
+            ..
+        } => bail!("unsupported Workshop item id"),
+        PackageConfig::Local { local: false, .. } => bail!("invalid local workshop.json"),
+        _ => {}
+    }
+    ensure!(
+        is_lower_sha256(config.agent_sha256()),
+        "invalid agent_sha256"
+    );
+    Ok(config)
+}
+
+fn resolve_agent(game_root: &Path, config_path: &Path) -> Result<(PathBuf, PackageConfig)> {
+    let config = read_package_config(config_path)?;
+    let agent = match &config {
+        PackageConfig::Workshop {
+            publishedfileid, ..
+        } => workshop_agent(game_root, *publishedfileid)?,
+        PackageConfig::Local { .. } => require_regular_file(
+            &config_path.with_file_name("ZombieBuddy.jar"),
+            "local agent JAR",
+        )?,
+    };
+    Ok((agent, config))
+}
+
+fn is_lower_sha256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn steam_library(game_root: &Path) -> Result<&Path> {
+    game_root
+        .ancestors()
+        .find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("steamapps"))
+        })
+        .context("game install is not under steamapps")
+}
+
+fn workshop_agent(game_root: &Path, id: u64) -> Result<PathBuf> {
+    ensure!(
+        id != 0 && id != UPSTREAM_WORKSHOP_ID,
+        "unsupported Workshop item id"
+    );
+    let mut current = require_real_dir(steam_library(game_root)?, "Steam library")?;
+    let id = id.to_string();
+    for part in [
+        "workshop",
+        "content",
+        "108600",
+        id.as_str(),
+        "mods",
+        "ZombieBuddy",
+        "libs",
+    ] {
+        current = require_real_dir(&current.join(part), "Steam Workshop directory")?;
+    }
+    require_regular_file(&current.join("ZombieBuddy.jar"), "Steam Workshop agent JAR")
+}
+
+fn copy_bounded(src: &Path, dst: &Path) -> Result<()> {
+    use std::io::Read;
+    let file = open_regular(src)?;
+    let size = file.metadata()?.len();
+    ensure!(
+        size > 0 && size <= MAX_AGENT_BYTES,
+        "agent JAR size is out of range"
+    );
+    let mut reader = file.take(size + 1);
+    let mut target = fs::File::create_new(dst)?;
+    ensure!(
+        std::io::copy(&mut reader, &mut target)? == size,
+        "agent JAR changed while staging"
+    );
+    Ok(())
+}
+
+fn install_agent(staging: &Path, agent: &Path, expected_sha256: Option<&str>) -> Result<PathBuf> {
     let zb = staging.join("mods/ZombieBuddy");
     fs::create_dir_all(zb.join("libs"))?;
     fs::create_dir(zb.join("42"))?;
     fs::write(zb.join("42/mod.info"), include_str!("../../../42/mod.info"))?;
+    for (name, bytes) in [
+        (
+            "icon_beta_128.png",
+            include_bytes!("../../../42/icon_beta_128.png").as_slice(),
+        ),
+        (
+            "icon_beta_256.png",
+            include_bytes!("../../../42/icon_beta_256.png").as_slice(),
+        ),
+    ] {
+        fs::write(zb.join("42").join(name), bytes)?;
+    }
     let lua = zb.join("42/media/lua/client");
     fs::create_dir_all(&lua)?;
     fs::write(
@@ -186,51 +556,105 @@ fn install_agent(staging: &Path, agent: &Path) -> Result<PathBuf> {
         lua.join("ZombieBuddy_Options.lua"),
         include_str!("../../../42/media/lua/client/ZombieBuddy_Options.lua"),
     )?;
+    let common = zb.join("common/media/lua/shared/Translate/EN");
+    fs::create_dir_all(&common)?;
+    fs::write(
+        common.join("UI.json"),
+        include_bytes!("../../../common/media/lua/shared/Translate/EN/UI.json"),
+    )?;
     let jar = zb.join("libs/ZombieBuddy.jar");
-    fs::copy(agent, &jar)?;
+    copy_bounded(agent, &jar)?;
+    if let Some(expected) = expected_sha256 {
+        let actual = sha256_file(&jar)?;
+        ensure!(actual == expected, "staged agent JAR hash mismatch");
+    }
     Ok(jar)
 }
 
-// Only a frozen, read-only snapshot of explicitly selected mods enters the sandbox.
-fn stage_mods(mods: &Path, inputs: &[String]) -> Result<Vec<String>> {
-    let mut ids = Vec::new();
-    if inputs.is_empty() {
-        return Ok(ids);
+// Bound the whole session, including pinned mods and later save-specific requests.
+struct ModBudget {
+    entries: usize,
+    bytes: u64,
+}
+
+impl Default for ModBudget {
+    fn default() -> Self {
+        Self {
+            entries: 500_000,
+            bytes: 64 << 30,
+        }
     }
-    let mut limits = (50000, 2_u64 << 30);
+}
+
+impl ModBudget {
+    fn check_space(&mut self, path: &Path) -> Result<()> {
+        let free = free_bytes(path).context("cannot check mod storage")?;
+        self.bytes = self.bytes.min(free / 2);
+        Ok(())
+    }
+
+    fn entry(&mut self, size: u64) -> Result<()> {
+        self.entries = self
+            .entries
+            .checked_sub(1)
+            .context("too many mod entries")?;
+        // Include a block per entry for directories and small-file overhead.
+        self.bytes = self
+            .bytes
+            .checked_sub(size.saturating_add(4096))
+            .context("mod storage limit")?;
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+fn free_bytes(path: &Path) -> Result<u64> {
+    let stat = rustix::fs::statvfs(path)?;
+    Ok(stat.f_bavail.saturating_mul(stat.f_frsize))
+}
+
+#[cfg(windows)]
+fn free_bytes(path: &Path) -> Result<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let dir: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0;
+    // SAFETY: dir is a live, nul-terminated path and free is writable for this call.
+    if unsafe { GetDiskFreeSpaceExW(dir.as_ptr(), &mut free, null_mut(), null_mut()) } == 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(free)
+}
+
+// Only a frozen, read-only snapshot of explicitly selected mods enters the sandbox.
+fn stage_mods(mods: &Path, inputs: &[String], limits: &mut ModBudget) -> Result<Vec<String>> {
+    limits.check_space(mods)?;
+    let mut ids = Vec::new();
     let mut staged = Vec::new();
     for input in inputs {
         let src = require_real_dir(Path::new(input), "mod directory")?;
         ensure!(!mods.starts_with(&src), "invalid mod root");
         let dst = mods.join(src.file_name().context("mod name")?);
-        snapshot(&src, &dst, 0, &mut limits)?;
-        let info = ["42/mod.info", "common/mod.info", "mod.info"]
-            .map(|rel| dst.join(rel))
-            .into_iter()
-            .find(|f| f.is_file())
-            .context("missing mod.info")?;
-        ensure!(info.metadata()?.len() <= 65536, "mod.info is too large");
-        let body = fs::read_to_string(info)?;
-        let mut declared = body.lines().filter_map(|s| s.trim().strip_prefix("id="));
-        let id = declared.next().context("missing mod ID")?.trim();
-        ensure!(declared.next().is_none(), "multiple mod IDs in mod.info");
+        snapshot(&src, &dst, 0, limits)?;
+        let id = catalog::mod_id(&dst)?;
         ensure!(
-            !id.is_empty()
-                && id.len() <= 128
-                && !id.contains([',', '{', '}', '=', '/', '\\', '"', '#', ';'])
-                && !id.chars().any(char::is_control),
-            "invalid mod ID"
-        );
-        ensure!(
-            !id.eq_ignore_ascii_case("ZombieBuddy")
-                && !ids.iter().any(|s: &String| s.eq_ignore_ascii_case(id)),
+            !ids.iter().any(|s: &String| s.eq_ignore_ascii_case(&id)),
             "duplicate mod ID"
         );
-        ids.push(id.to_owned());
+        ids.push(id);
         staged.push(dst);
     }
+    scan_mods(&staged)?;
+    Ok(ids)
+}
+
+fn scan_mods(staged: &[PathBuf]) -> Result<()> {
+    if staged.is_empty() {
+        return Ok(());
+    }
     let policy = ScanPolicy::default();
-    let report = scan_paths(&staged, &policy, None)?;
+    let report = scan_paths(staged, &policy, None)?;
     eprintln!(
         "Scanned {} files, {} findings, max severity {:?}",
         report.targets.len(),
@@ -238,18 +662,18 @@ fn stage_mods(mods: &Path, inputs: &[String]) -> Result<Vec<String>> {
         report.max_severity
     );
     ensure!(!report.should_block(&policy), "mod scan rejected launch");
-    Ok(ids)
+    Ok(())
 }
 
-fn snapshot(src: &Path, dst: &Path, depth: u8, limits: &mut (usize, u64)) -> Result<()> {
+fn snapshot(src: &Path, dst: &Path, depth: u8, limits: &mut ModBudget) -> Result<()> {
     ensure!(depth < 48, "mod directory too deep");
     fs::create_dir(dst)?;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
-        limits.0 = limits.0.checked_sub(1).context("too many mod entries")?;
         let input = entry.path();
         let out = dst.join(entry.file_name());
         if entry.file_type()?.is_dir() {
+            limits.entry(0)?;
             snapshot(
                 &require_real_dir(&input, "mod subdirectory")?,
                 &out,
@@ -259,10 +683,7 @@ fn snapshot(src: &Path, dst: &Path, depth: u8, limits: &mut (usize, u64)) -> Res
         } else {
             let file = open_regular(&input)?;
             let size = file.metadata()?.len();
-            limits.1 = limits
-                .1
-                .checked_sub(size)
-                .context("mod snapshot exceeds 2 GiB")?;
+            limits.entry(size)?;
             let mut src = std::io::Read::take(file, size + 1);
             let mut target = fs::File::create_new(out)?;
             ensure!(
@@ -274,15 +695,73 @@ fn snapshot(src: &Path, dst: &Path, depth: u8, limits: &mut (usize, u64)) -> Res
     Ok(())
 }
 
-fn run(request: v1::ContainerRequest, mode: &str) -> Result<u8> {
+fn run(
+    request: v1::ContainerRequest,
+    mode: &str,
+    stop: Option<std::thread::JoinHandle<()>>,
+    catalog: &mut catalog::Catalog,
+    root: &Path,
+) -> Result<u8> {
     use std::io::Read;
+    use std::time::{Duration, Instant};
 
+    if stop.as_ref().is_some_and(|s| s.is_finished()) {
+        return Ok(130);
+    }
     let mut child = v1::spawn(request, Default::default())?;
     if !child.warnings().is_empty() {
         child.kill()?;
         bail!("MXC warnings: {:?}", child.warnings());
     }
-    if mode == "run" {
+    if let Some(cancel) = stop {
+        // The agent sees EOF on Stop or if the supervisor itself disappears.
+        let mut input = Some(child.take_stdin().context("missing game control pipe")?);
+        let mut deadline = None;
+        for mut stream in [child.take_stdout(), child.take_stderr()]
+            .into_iter()
+            .flatten()
+        {
+            std::thread::spawn(move || std::io::copy(&mut stream, &mut std::io::sink()));
+        }
+        // Keep Stop responsive while a selected mod is being copied and inspected.
+        return std::thread::scope(|scope| {
+            let (_lifetime, done) = std::sync::mpsc::channel::<()>();
+            let loading = scope.spawn(move || -> Result<()> {
+                while matches!(
+                    done.recv_timeout(Duration::from_millis(100)),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                ) {
+                    catalog
+                        .service(root)
+                        .context("cannot prepare selected mod")?;
+                }
+                Ok(())
+            });
+            loop {
+                if loading.is_finished() {
+                    child.kill()?;
+                    loading
+                        .join()
+                        .map_err(|_| anyhow::anyhow!("mod check interrupted"))??;
+                    bail!("mod check stopped");
+                }
+                if let Some(code) = child.try_wait()? {
+                    return Ok(u8::try_from(code)?);
+                }
+                if deadline.is_none() && cancel.is_finished() {
+                    drop(input.take());
+                    deadline = Some(Instant::now() + Duration::from_secs(15));
+                }
+                if deadline.is_some_and(|end| Instant::now() >= end) {
+                    child.kill()?;
+                    child.wait()?;
+                    return Ok(130);
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        });
+    }
+    if matches!(mode, "run" | "play" | "multiplayer") {
         return match child.wait()? {
             WaitResult::Exited(code) => Ok(u8::try_from(code)?),
             _ => bail!("game timed out"),
@@ -316,10 +795,21 @@ fn run(request: v1::ContainerRequest, mode: &str) -> Result<u8> {
         output.contains("SandboxGuard passed"),
         "agent failed to start"
     );
-    if mode == "smoke" {
+    if matches!(mode, "smoke" | "play-smoke") {
         ensure!(
             output.contains("Exiting after game init as requested"),
             "game init callback not observed"
+        );
+    }
+    if mode == "render-test" {
+        ensure!(
+            output
+                .lines()
+                .filter(|line| line.ends_with("> SZB_RENDER frames=90"))
+                .count()
+                == 1
+                && !output.contains("SceneShaderStore.defaultShader"),
+            "first screen failed to render"
         );
     }
     Ok(0)
@@ -328,11 +818,50 @@ fn run(request: v1::ContainerRequest, mode: &str) -> Result<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steam_never_forwards_the_original_command() {
+        for original in [
+            "Project Zomboid.app",
+            "C:\\Game Files\\ProjectZomboid64.exe",
+            "restore",
+        ] {
+            let args = [
+                "steam".into(),
+                original.into(),
+                "-javaagent:other.jar".into(),
+                "multiplayer".into(),
+                "192.0.2.1".into(),
+            ];
+            let (mode, rest) = parse_args(&args).unwrap();
+            assert_eq!(mode, "steam");
+            assert!(rest.is_empty());
+        }
+    }
     #[test]
     fn no_launch_override() {
         for arg in ["--exec", "--no-probe", "--no-yara", "--policy", "--java"] {
             assert!(launch(&[arg.into()]).is_err());
         }
+    }
+
+    #[test]
+    fn large_collections_share_a_bounded_session_budget() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut budget = ModBudget::default();
+        for _ in 0..500 {
+            budget.entry(11 << 20)?;
+            for _ in 0..150 {
+                budget.entry(100)?;
+            }
+        }
+        let left = budget.bytes;
+        budget.check_space(tmp.path())?;
+        assert!(budget.bytes <= left);
+        assert!(budget.entry(budget.bytes).is_err());
+        budget.entries = 0;
+        assert!(budget.entry(0).is_err());
+        Ok(())
     }
 
     #[test]
@@ -354,7 +883,7 @@ mod tests {
             fs::create_dir(&src).unwrap();
             fs::create_dir(&dst).unwrap();
             fs::write(src.join("mod.info"), format!("id={id}\n")).unwrap();
-            assert!(stage_mods(&dst, &[utf8(&src).unwrap()]).is_err());
+            assert!(stage_mods(&dst, &[utf8(&src).unwrap()], &mut ModBudget::default()).is_err());
         }
     }
 
@@ -365,6 +894,208 @@ mod tests {
         let src = tmp.path().join("src");
         fs::create_dir(&src).unwrap();
         std::os::unix::fs::symlink(tmp.path(), src.join("escape")).unwrap();
-        assert!(snapshot(&src, &tmp.path().join("dst"), 0, &mut (10, 100)).is_err());
+        assert!(snapshot(&src, &tmp.path().join("dst"), 0, &mut ModBudget::default()).is_err());
+    }
+
+    #[test]
+    fn ui_never_guesses_workshop_locations() {
+        assert!(steam_library(Path::new("games/ProjectZomboid")).is_err());
+        assert_eq!(
+            steam_library(Path::new("Games/SteamApps/common/PZ")).unwrap(),
+            Path::new("Games/SteamApps")
+        );
+    }
+
+    #[test]
+    fn launcher_options_are_bounded() {
+        assert!(parse_args(&["multiplayer".into()]).is_err());
+        assert!(parse_args(&["multiplayer-ui".into(), "6".into(), "auto".into()]).is_err());
+        for mode in ["play-ui", "multiplayer-ui"] {
+            assert!(parse_args(&[mode.into()]).is_err());
+            assert!(
+                parse_args(&[mode.into(), "6".into(), "auto".into(), "--steam".into()]).is_err()
+            );
+        }
+        assert_eq!(launch_settings("6", "auto").unwrap(), (6144, None));
+        for gb in 2..=32 {
+            assert_eq!(
+                launch_settings(&gb.to_string(), "auto").unwrap(),
+                (gb * 1024, None)
+            );
+        }
+        for bad in [
+            "",
+            "0",
+            "1",
+            "33",
+            "02",
+            "+2",
+            "-2",
+            " 6",
+            "6.5",
+            "4294967296",
+        ] {
+            assert!(launch_settings(bad, "auto").is_err());
+        }
+        assert_eq!(
+            launch_settings("8", "1600x900").unwrap(),
+            (
+                8192,
+                Some("fullScreen=false\nwidth=1600\nheight=900\n".into())
+            )
+        );
+        assert!(launch_settings("-javaagent:bad", "auto").is_err());
+        assert!(launch_settings("4", "1280x720\nmore=true").is_err());
+    }
+
+    #[test]
+    fn ready_requires_no_arguments() {
+        assert_eq!(parse_args(&["ready".into()]).unwrap().0, "ready");
+        assert!(parse_args(&["ready".into(), "extra".into()]).is_err());
+    }
+
+    fn workshop_fixture(bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("steamapps/common/ProjectZomboid");
+        let libs = tmp
+            .path()
+            .join("steamapps/workshop/content/108600/123/mods/ZombieBuddy/libs");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&libs).unwrap();
+        fs::write(libs.join("ZombieBuddy.jar"), bytes).unwrap();
+        (tmp, root)
+    }
+
+    #[test]
+    fn package_config_validates_both_schemas_and_rejects_bad_metadata() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("workshop.json");
+        assert!(read_package_config(&path).is_err());
+        let good = format!(
+            r#"{{"publishedfileid":123,"agent_sha256":"{}"}}"#,
+            "a".repeat(64)
+        );
+        fs::write(&path, &good).unwrap();
+        assert!(matches!(
+            read_package_config(&path).unwrap(),
+            PackageConfig::Workshop { .. }
+        ));
+        let local = format!(r#"{{"local":true,"agent_sha256":"{}"}}"#, "a".repeat(64));
+        fs::write(&path, &local).unwrap();
+        assert!(matches!(
+            read_package_config(&path).unwrap(),
+            PackageConfig::Local { .. }
+        ));
+        for body in [
+            format!(
+                r#"{{"publishedfileid":0,"agent_sha256":"{}"}}"#,
+                "a".repeat(64)
+            ),
+            format!(
+                r#"{{"publishedfileid":{UPSTREAM_WORKSHOP_ID},"agent_sha256":"{}"}}"#,
+                "a".repeat(64)
+            ),
+            format!(
+                r#"{{"publishedfileid":123,"agent_sha256":"{}"}}"#,
+                "A".repeat(64)
+            ),
+            format!(
+                r#"{{"publishedfileid":123,"agent_sha256":"{}","extra":1}}"#,
+                "a".repeat(64)
+            ),
+            format!(r#"{{"local":false,"agent_sha256":"{}"}}"#, "a".repeat(64)),
+            format!(
+                r#"{{"local":true,"publishedfileid":0,"agent_sha256":"{}"}}"#,
+                "a".repeat(64)
+            ),
+            r#"{"publishedfileid":123}"#.into(),
+        ] {
+            fs::write(&path, body).unwrap();
+            assert!(read_package_config(&path).is_err());
+        }
+    }
+
+    #[test]
+    fn workshop_agent_stages_and_rejects_missing_or_mismatched_hash() {
+        let bytes = b"synthetic workshop agent";
+        let (tmp, root) = workshop_fixture(bytes);
+        assert!(workshop_agent(&root, 999).is_err());
+        let hash = sha256_bytes(bytes);
+        let config_path = tmp.path().join("workshop.json");
+        fs::write(
+            &config_path,
+            format!(r#"{{"publishedfileid":123,"agent_sha256":"{hash}"}}"#),
+        )
+        .unwrap();
+        let (agent, config) = resolve_agent(&root, &config_path).unwrap();
+        let staging = tmp.path().join("staging");
+        fs::create_dir(&staging).unwrap();
+        let jar = install_agent(&staging, &agent, Some(config.agent_sha256())).unwrap();
+        assert!(jar.is_file());
+        assert!(
+            staging
+                .join("mods/ZombieBuddy/42/icon_beta_128.png")
+                .is_file()
+        );
+        assert!(
+            staging
+                .join("mods/ZombieBuddy/common/media/lua/shared/Translate/EN/UI.json")
+                .is_file()
+        );
+        let staging_bad = tmp.path().join("staging-bad");
+        fs::create_dir(&staging_bad).unwrap();
+        let error = install_agent(&staging_bad, &agent, Some(&"0".repeat(64))).unwrap_err();
+        assert!(format!("{error:#}").contains("hash mismatch"));
+    }
+
+    #[test]
+    fn local_package_uses_only_sibling_jar_and_checks_hash() {
+        let bytes = b"local development agent";
+        let (tmp, root) = workshop_fixture(b"workshop agent");
+        let dev = tmp.path().join("dev");
+        fs::create_dir(&dev).unwrap();
+        let config_path = dev.join("workshop.json");
+        let hash = sha256_bytes(bytes);
+        fs::write(
+            &config_path,
+            format!(r#"{{"local":true,"agent_sha256":"{hash}"}}"#),
+        )
+        .unwrap();
+        assert!(resolve_agent(&root, &config_path).is_err());
+        fs::write(dev.join("ZombieBuddy.jar"), bytes).unwrap();
+        let (agent, config) = resolve_agent(&root, &config_path).unwrap();
+        assert_eq!(agent, dev.join("ZombieBuddy.jar").canonicalize().unwrap());
+        let staging = tmp.path().join("local-staging");
+        fs::create_dir(&staging).unwrap();
+        install_agent(&staging, &agent, Some(config.agent_sha256())).unwrap();
+        let staging_bad = tmp.path().join("local-staging-bad");
+        fs::create_dir(&staging_bad).unwrap();
+        let error = install_agent(&staging_bad, &agent, Some(&"0".repeat(64))).unwrap_err();
+        assert!(format!("{error:#}").contains("hash mismatch"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn workshop_agent_rejects_symlink_segments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let steamapps = tmp.path().join("steamapps");
+        let root = steamapps.join("common/ProjectZomboid");
+        fs::create_dir_all(&root).unwrap();
+        let real = tmp.path().join("real-workshop");
+        fs::create_dir_all(real.join("content/108600/123/mods/ZombieBuddy/libs")).unwrap();
+        fs::write(
+            real.join("content/108600/123/mods/ZombieBuddy/libs/ZombieBuddy.jar"),
+            b"x",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&real, steamapps.join("workshop")).unwrap();
+        assert!(workshop_agent(&root, 123).is_err());
+        fs::remove_file(steamapps.join("workshop")).unwrap();
+        let libs = steamapps.join("workshop/content/108600/123/mods/ZombieBuddy/libs");
+        fs::create_dir_all(&libs).unwrap();
+        let real_jar = tmp.path().join("real.jar");
+        fs::write(&real_jar, b"x").unwrap();
+        std::os::unix::fs::symlink(&real_jar, libs.join("ZombieBuddy.jar")).unwrap();
+        assert!(workshop_agent(&root, 123).is_err());
     }
 }

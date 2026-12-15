@@ -2,12 +2,21 @@ package compat;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 public final class SandboxJvmDriver {
     private SandboxJvmDriver() {}
 
     public static void main(String[] args) throws Exception {
         CompatMain.main(new String[] { "agent" });
+
+        Path world = Path.of(System.getProperty("java.io.tmpdir"), "내 월드.txt");
+        Files.writeString(world, "ok");
+        if (!"ok".equals(Files.readString(world))) {
+            throw new AssertionError("non-ASCII save path");
+        }
+        Files.delete(world);
 
         Field secret = CompatTarget.class.getDeclaredField("secret");
         secret.setAccessible(true);

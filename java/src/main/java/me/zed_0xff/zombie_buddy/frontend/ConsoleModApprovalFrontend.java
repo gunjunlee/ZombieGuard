@@ -51,7 +51,7 @@ public final class ConsoleModApprovalFrontend implements ModApprovalFrontend {
                 allow = readYesNo("Allow this Java mod to load?");
             }
             e.decision = allow;
-            if (readYesNo("Save this decision to disk?")) {
+            if (readYesNo("Keep this choice until the game closes?")) {
                 e.flags = e.flags.with(MF_PERSIST);
             } else {
                 e.flags = e.flags.without(MF_PERSIST);

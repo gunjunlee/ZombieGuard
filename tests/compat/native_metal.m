@@ -1,4 +1,4 @@
-#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
 #include <jni.h>
 #include <stdio.h>
@@ -7,6 +7,33 @@ static jint fail(JNIEnv *env, const char *message) {
     jclass error = (*env)->FindClass(env, "java/lang/AssertionError");
     if (error != NULL) (*env)->ThrowNew(env, error, message);
     return 0;
+}
+
+// A working GPU and successful draw calls can still leave a 0x0 window.
+static BOOL windowOnScreen(void) {
+    NSApplication *app = [NSApplication sharedApplication];
+    [app finishLaunching];
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 320, 180)
+        styleMask:NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+    [panel center];
+    [panel orderFrontRegardless];
+    NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:3];
+    while (limit.timeIntervalSinceNow > 0) {
+        NSEvent *event = [app nextEventMatchingMask:NSEventMaskAny
+            untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05] inMode:NSDefaultRunLoopMode dequeue:YES];
+        if (event) [app sendEvent:event];
+        [app updateWindows];
+        NSArray *rows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+            kCGWindowListOptionIncludingWindow, (CGWindowID)panel.windowNumber));
+        NSDictionary *row = rows.firstObject;
+        NSDictionary *bounds = row[(id)kCGWindowBounds];
+        if ([row[(id)kCGWindowIsOnscreen] boolValue] &&
+            [bounds[@"Width"] intValue] >= 320 && [bounds[@"Height"] intValue] >= 180) {
+            [panel orderOut:nil];
+            return YES;
+        }
+    }
+    return NO;
 }
 
 JNIEXPORT jint JNICALL Java_compat_NativeMath_add(JNIEnv *env, jclass cls, jint a, jint b) {
@@ -65,6 +92,8 @@ JNIEXPORT jint JNICALL Java_compat_NativeMath_add(JNIEnv *env, jclass cls, jint 
         jint result = (jint)out[0];
         fprintf(stdout, "METAL_COMPUTE_OK\n");
         fflush(stdout);
+        if (!windowOnScreen()) return fail(env, "WindowServer did not show the test window");
+        fprintf(stdout, "WINDOW_ONSCREEN_OK\n");
         return result;
     }
 }
