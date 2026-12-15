@@ -63,12 +63,38 @@ fn main() -> ExitCode {
     }
 }
 
+fn game_for_java(staging: &Path) -> Result<GameInstall> {
+    let mut game = discover_game()?;
+    // Java canonicalizes native-library names, expanding Windows short paths.
+    // Keep the same bundled runtime at an ASCII location for this process only.
+    if cfg!(windows) && !game.java.as_os_str().as_encoded_bytes().is_ascii() {
+        let source = require_real_dir(&game.root.join("jre64"), "bundled runtime")?;
+        let dest = staging.join("jre64");
+        ensure!(!dest.starts_with(&source), "invalid JVM staging directory");
+        let mut budget = ModBudget::default();
+        budget.check_space(staging)?;
+        snapshot(&source, &dest, 0, &mut budget).context("cannot stage bundled Java")?;
+        let java = require_regular_file(&dest.join("bin/java.exe"), "staged Java")?;
+        ensure!(
+            sha256_file(&java)? == sha256_file(&game.java)?,
+            "bundled Java changed"
+        );
+        game.java = java;
+    }
+    Ok(game)
+}
+
 fn launcher(steam: bool) -> Result<u8> {
     let exe = std::env::current_exe()?;
     let ui = require_regular_file(&exe.with_file_name("launcher-ui.jar"), "launcher UI")?;
     let expected =
         option_env!("SZB_UI_SHA256").context("Build the GUI with scripts/build-launcher.sh")?;
     ensure!(sha256_file(&ui)? == expected, "launcher UI hash mismatch");
+    #[cfg(windows)]
+    let temp = tempfile::tempdir()?;
+    #[cfg(windows)]
+    let game = game_for_java(&temp.path().canonicalize()?)?;
+    #[cfg(not(windows))]
     let game = discover_game()?;
     // The trusted desktop process has no game or Workshop classes on its classpath.
     let mut cmd = std::process::Command::new(jvm_path(&game.java)?);
@@ -218,11 +244,11 @@ fn launch(args: &[String]) -> Result<u8> {
     )?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     opts.network_target = Some(listener.local_addr()?);
+    let staging = opts.root.join("readonly");
     if mode == "ready" {
-        let game = discover_game()?;
+        let game = game_for_java(&staging)?;
         let exe = std::env::current_exe()?;
         let (agent, config) = resolve_agent(&game.root, &exe.with_file_name("workshop.json"))?;
-        let staging = opts.root.join("readonly");
         install_agent(&staging, &agent, Some(config.agent_sha256()))?;
         let access = GameAccess {
             java: &game.java,
@@ -241,7 +267,7 @@ fn launch(args: &[String]) -> Result<u8> {
     let mut request = if mode == "probe" {
         sandbox::request(&probe, &opts, None)?
     } else {
-        let game = discover_game()?;
+        let game = game_for_java(&staging)?;
         let multiplayer = matches!(mode, "multiplayer" | "multiplayer-ui");
         let packaged =
             multiplayer || matches!(mode, "play" | "play-ui" | "play-smoke" | "render-test");
@@ -258,7 +284,6 @@ fn launch(args: &[String]) -> Result<u8> {
             )
         };
         let home = opts.root.join("allowed");
-        let staging = opts.root.join("readonly");
         let jar = install_agent(&staging, &agent, expected_hash.as_deref())?;
         let mut access = vec![game.root.clone()];
         let (heap, display, inputs) = if stop.is_some() {
@@ -426,8 +451,6 @@ fn jvm_args(game: &GameInstall, home: &Path, heap: u32) -> Result<Vec<String>> {
         "-Dzomboid.steam=0".into(),
         "-XX:-CreateCoredumpOnCrash".into(),
         format!("-Xmx{heap}m"),
-        // Match the bundled JVM's collector selection on Windows ARM64.
-        #[cfg(not(all(windows, target_arch = "aarch64")))]
         "-XX:+UseZGC".into(),
         format!("-Djava.library.path={}", jvm_path(&game.native_dir)?),
         format!("-Duser.home={}", jvm_path(home)?),
