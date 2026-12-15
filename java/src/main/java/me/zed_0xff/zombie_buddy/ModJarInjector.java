@@ -1,5 +1,11 @@
 package me.zed_0xff.zombie_buddy;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.CodeSource;
+import java.security.ProtectionDomain;
+import java.security.cert.Certificate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -10,7 +16,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
+import java.util.jar.JarOutputStream;
 
 import org.objectweb.asm.ClassReader;
 
@@ -42,11 +50,10 @@ final class ModJarInjector {
     }
 
     /** Define patch jars in the ZombieBuddy loader to keep patch/helper static state single. */
-    static ClassLoader injectMerged(TransformedJar jar) {
+    static ClassLoader injectMerged(TransformedJar jar, Path source, String packageName) throws IOException {
         ClassLoader parent = parentLoader();
         if (!ClassInjector.UsingUnsafe.isAvailable()) {
-            Logger.error("ClassInjector.UsingUnsafe not available; cannot define transformed jar in " + parent);
-            return parent;
+            throw new IOException("ClassInjector.UsingUnsafe unavailable for " + parent);
         }
 
         HashMap<String, byte[]> toInject = new HashMap<>();
@@ -60,11 +67,43 @@ final class ModJarInjector {
         }
 
         if (!toInject.isEmpty()) {
-            Map<String, Class<?>> injected = new ClassInjector.UsingUnsafe(parent).injectRaw(inDefinitionOrder(toInject));
+            ProtectionDomain domain = null;
+            if (source != null) {
+                var origin = new CodeSource(source.toRealPath().toUri().toURL(), (Certificate[]) null);
+                domain = new ProtectionDomain(origin, null, parent, null);
+                appendResources(jar.resources(), packageName);
+            }
+            Map<String, Class<?>> injected = new ClassInjector.UsingUnsafe(parent, domain).injectRaw(inDefinitionOrder(toInject));
             Logger.debug("Defined " + injected.size() + " transformed classes in " + parent);
         }
 
         return parent;
+    }
+
+    // Expose package data and its native hash list, never the original JAR or its classes.
+    private static void appendResources(Map<String, byte[]> resources, String packageName) throws IOException {
+        String prefix = packageName.replace('.', '/') + "/";
+        String hashes = packageName.substring(packageName.lastIndexOf('.') + 1) + "-hashes.properties";
+        var entries = resources.keySet().stream().filter(name -> (name.startsWith(prefix) || name.equals(hashes))
+                && !name.contains("..") && !name.contains("\\") && !name.startsWith("META-INF/")
+                && !name.startsWith("/") && !name.toLowerCase(java.util.Locale.ROOT).endsWith(".class")).toList();
+        if (entries.isEmpty()) return;
+        if (Loader.g_instrumentation == null || parentLoader() != ClassLoader.getSystemClassLoader())
+            throw new IOException("Cannot expose mod resources in this class loader");
+        if (entries.contains(hashes) && ClassLoader.getSystemResource(hashes) != null)
+            throw new IOException("Ambiguous native hash list: " + hashes);
+        Path path = Files.createTempFile("zb-resources-", ".jar");
+        path.toFile().deleteOnExit();
+        try (var out = new JarOutputStream(Files.newOutputStream(path))) {
+            for (String name : entries) {
+                out.putNextEntry(new JarEntry(name));
+                out.write(resources.get(name));
+                out.closeEntry();
+            }
+        }
+        try (var file = new JarFile(path.toFile(), false)) {
+            Loader.g_instrumentation.appendToSystemClassLoaderSearch(file);
+        }
     }
 
     /**

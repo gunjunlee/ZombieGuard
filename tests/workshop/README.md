@@ -16,7 +16,7 @@ Two independent SteamCMD downloads from the official Workshop yielded the same [
 
 The audit binds Ed25519 signatures to JAR hashes and recorded Workshop uploader IDs. Keys were compared with the [Viewpoint](https://steamcommunity.com/profiles/76561198033634624) and [MooGL](https://steamcommunity.com/profiles/76561198022059721) publisher profiles and the bundled Zed key. The audit grants no approvals. An unsigned JAR gets no identity credit. A valid signature does not cover unrelated Lua or native files.
 
-Viewpoint.jar SHA-256 is `912c196630a3d881f75aa393a211ee0b70637f5336aaa4cb023ca1338cddf3fa`. Its 41 Lua targets did not trigger these rules. Its JAR includes 6,304 class entries. Repeated MethodHandles references appear in compiler-generated code. The URL connection, process creation and dynamic class definition references merit independent review. Network denial, read-only game files and process restrictions can prevent features. No external mod was run, and no rendering, security certification or gameplay result is implied.
+Viewpoint.jar SHA-256 is `912c196630a3d881f75aa393a211ee0b70637f5336aaa4cb023ca1338cddf3fa`. Its 41 Lua targets did not trigger these rules. Its JAR includes 6,304 class entries. Repeated MethodHandles references appear in compiler-generated code. The URL connection, process creation and dynamic class definition references merit independent review. Network denial, read-only game files and process restrictions can prevent features. This audit never executes mod code. See the separate [licensed game test](../viewpoint/README.md) for runtime results.
 
 ## Java compatibility
 
