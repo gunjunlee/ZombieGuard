@@ -426,6 +426,8 @@ fn jvm_args(game: &GameInstall, home: &Path, heap: u32) -> Result<Vec<String>> {
         "-Dzomboid.steam=0".into(),
         "-XX:-CreateCoredumpOnCrash".into(),
         format!("-Xmx{heap}m"),
+        // Match the bundled JVM's collector selection on Windows ARM64.
+        #[cfg(not(all(windows, target_arch = "aarch64")))]
         "-XX:+UseZGC".into(),
         format!("-Djava.library.path={}", jvm_path(&game.native_dir)?),
         format!("-Duser.home={}", jvm_path(home)?),
@@ -771,6 +773,33 @@ fn run(
         });
     }
     if matches!(mode, "run" | "play" | "multiplayer") {
+        #[cfg(debug_assertions)]
+        if mode == "run" && std::env::var("SZB_TEST_MXC").as_deref() == Ok("1") {
+            // CI runs a synthetic game. Report bounded startup errors only for this test.
+            let (tx, rx) = std::sync::mpsc::channel();
+            for mut stream in [child.take_stdout(), child.take_stderr()]
+                .into_iter()
+                .flatten()
+            {
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    let mut bytes = Vec::new();
+                    let _ = stream.by_ref().take(4096).read_to_end(&mut bytes);
+                    let _ = tx.send(bytes);
+                    let _ = std::io::copy(&mut stream, &mut std::io::sink());
+                });
+            }
+            drop(tx);
+            let outcome = child.wait()?;
+            drop(child);
+            if !matches!(outcome, WaitResult::Exited(0)) {
+                while let Ok(bytes) = rx.recv_timeout(Duration::from_secs(2)) {
+                    eprintln!("Test JVM output {:?}", String::from_utf8_lossy(&bytes));
+                }
+                bail!("test JVM failed: {outcome:?}");
+            }
+            return Ok(0);
+        }
         return match child.wait()? {
             WaitResult::Exited(code) => Ok(u8::try_from(code)?),
             _ => bail!("game timed out"),

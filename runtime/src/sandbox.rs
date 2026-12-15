@@ -377,7 +377,12 @@ pub fn request(
         ensure!(gui && mp.client_port >= 1024, "invalid multiplayer session");
     }
     let cwd = game.map_or(home.as_path(), |g| g.cwd);
-    let home_str = utf8(&home)?;
+    // SandboxGuard compares HOME with the JVM's -Duser.home spelling.
+    let home_str = if game.is_some() {
+        jvm_path(&home)?
+    } else {
+        utf8(&home)?
+    };
     #[cfg(windows)]
     let path = format!(r"{}\System32", std::env::var("SystemRoot")?);
     #[cfg(unix)]

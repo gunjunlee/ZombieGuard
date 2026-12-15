@@ -1,4 +1,5 @@
 import java.awt.*;
+import java.awt.event.WindowEvent;
 import java.nio.file.*;
 import java.util.List;
 import java.util.Locale;
@@ -84,8 +85,15 @@ public final class DesktopTest {
                 throw new AssertionError("child arguments or stop signal");
             for (int i = 0; i < 150; i++) {
                 if (ui(() -> app.session == null && app.play.isEnabled() && app.settings.isEnabled())) {
-                    System.out.println("PASS desktop window, settings, mod search, restart, Play and child exit");
-                    return;
+                    // Exercise the actual close button. dispose() alone leaves JVM shutdown to AWT.
+                    ui(() -> {
+                        if (app.frame.getDefaultCloseOperation() != JFrame.EXIT_ON_CLOSE)
+                            throw new AssertionError("launcher close still disabled");
+                        System.out.println("PASS desktop window, settings, mod search, restart, Play and child exit");
+                        app.frame.dispatchEvent(new WindowEvent(app.frame, WindowEvent.WINDOW_CLOSING));
+                        return null;
+                    });
+                    throw new AssertionError("launcher did not exit on close");
                 }
                 Thread.sleep(40);
             }

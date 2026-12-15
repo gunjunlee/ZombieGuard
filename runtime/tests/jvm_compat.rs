@@ -43,7 +43,7 @@ fn run_in_sandbox(gui: bool, library: &str) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let base = temp.path();
     let mut opts = prepare_fixtures(
-        &base.join("fixtures"),
+        &base.join(if gui { "게임 설정" } else { "fixtures" }),
         &base.join("secret"),
         &base.join("protected"),
     )?;
