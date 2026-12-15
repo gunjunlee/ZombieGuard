@@ -36,6 +36,9 @@ public final class DesktopTest {
             throw new AssertionError("Play not visible");
         app.settings.doClick();
         find(app.frame, JSlider.class, s -> true).setValue(13);
+        var unsigned = find(app.frame, JCheckBox.class, b -> "Allow unsigned Java mods".equals(b.getText()));
+        if (!unsigned.isShowing() || unsigned.isSelected()) throw new AssertionError("unsigned default");
+        unsigned.doClick();
         apply();
         app.mods.doClick();
         JTextField search = find(app.frame, JTextField.class, t -> true);
@@ -45,7 +48,7 @@ public final class DesktopTest {
         search.postActionEvent();
         apply();
         var saved = Launcher.Options.read(Launcher.CONFIG);
-        if (saved.memory() != 13 || !saved.selected().equals(List.of(mod)))
+        if (saved.memory() != 13 || !saved.allowUnsignedMods() || !saved.selected().equals(List.of(mod)))
             throw new AssertionError("settings did not persist");
         app.frame.dispose();
         app = new Launcher(child, library, "27379912", saved, false);

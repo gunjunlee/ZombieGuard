@@ -125,7 +125,7 @@ public final class LauncherTest {
             Path exe = dir.resolve("ZombieGuard"), mod = Files.createDirectory(dir.resolve("My Mod"));
             Files.writeString(exe, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\n");
             check(exe.toFile().setExecutable(true), "test launcher permissions");
-            var options = new Launcher.Options("", 4, List.of(mod), true);
+            var options = new Launcher.Options("", 4, List.of(mod), true, true);
             var config = dir.resolve(".zombieguard/launcher.properties");
             options.write(config);
             Files.writeString(config, "screen=1280x720\n", StandardOpenOption.APPEND);
@@ -134,7 +134,7 @@ public final class LauncherTest {
                     "Launcher", exe.toString(), dir.toString(), "", "steam").inheritIO();
             check(launch.start().waitFor() == 0, "skip launcher must not need a window");
             equal(Files.readAllLines(dir.resolve("ZombieGuard.args")),
-                    List.of("play-ui", "4", "auto", mod.toString()), "Steam keeps in-game resolution");
+                    List.of("play-ui", "--allow-unsigned-mods", "4", "auto", mod.toString()), "Steam keeps settings");
 
             // The Steam process must stay alive through the game's shutdown.
             Files.writeString(exe, """
@@ -164,6 +164,7 @@ public final class LauncherTest {
             Path config = root.resolve("settings");
             var first = Launcher.Options.read(config);
             check(!first.skipLauncher(), "show launcher by default");
+            check(!first.allowUnsignedMods(), "unsigned mods off by default");
             equal(first.command("app", root, null).command(), List.of("app", "play-ui", "6", "auto"), "one click");
             equal(first.command("app", root, "192.0.2.2").command(), List.of("app", "multiplayer-ui", "6", "auto", "192.0.2.2"), "multiplayer");
             check(!Files.exists(config), "wrote preferences without Apply");
@@ -174,17 +175,20 @@ public final class LauncherTest {
             Path jar = game.resolve(mac ? "Java/projectzomboid.jar" : "projectzomboid.jar");
             Files.createDirectories(jar.getParent());
             Files.createFile(jar);
-            var o = new Launcher.Options("42.22", 13, List.of(mod), true);
+            var o = new Launcher.Options("42.22", 13, List.of(mod), true, true);
             o.write(config);
             equal(Launcher.Options.read(config), o, "restore settings");
             check(o.withMods(List.of()).skipLauncher(), "mod changes preserve Steam choice");
-            Files.writeString(config, Files.readString(config).replace("skipLauncher=true", ""));
-            equal(Launcher.Options.read(config), new Launcher.Options(o.version(), o.memory(), o.selected(), false),
-                    "older settings keep all choices and show launcher");
+            check(o.withMods(List.of()).allowUnsignedMods(), "mod changes preserve unsigned choice");
+            Files.writeString(config, Files.readString(config).replace("skipLauncher=true", "").replace("allow_unsigned_mods=true", ""));
+            equal(Launcher.Options.read(config), new Launcher.Options(o.version(), o.memory(), o.selected(), false, false),
+                    "older settings keep all choices and block unsigned mods");
+            Files.writeString(config, "allow_unsigned_mods=yes\n", StandardOpenOption.APPEND);
+            check(!Launcher.Options.read(config).allowUnsignedMods(), "invalid setting must not enable unsigned mods");
             var command = o.command("app", root, null);
             equal(o.command("app", root, "192.0.2.2:16262").command(),
-                    List.of("app", "multiplayer-ui", "13", "auto", "192.0.2.2:16262", mod.toString()), "server before mods");
-            equal(command.command(), List.of("app", "play-ui", "13", "auto", mod.toString()), "launch options");
+                    List.of("app", "multiplayer-ui", "--allow-unsigned-mods", "13", "auto", "192.0.2.2:16262", mod.toString()), "server before mods");
+            equal(command.command(), List.of("app", "play-ui", "--allow-unsigned-mods", "13", "auto", mod.toString()), "launch options");
             equal(command.environment().get("SZB_GAME_DIR"), game.toString(), "game selection");
             Files.delete(mod);
             try { o.command("app", root, "192.0.2.2"); throw new AssertionError("missing mod ignored"); }

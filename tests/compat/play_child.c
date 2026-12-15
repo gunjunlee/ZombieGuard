@@ -4,9 +4,9 @@
 
 int main(int argc, char **argv) {
     const char *mod = "Test Mod";
-    if (argc != 5 || strcmp(argv[1], "play-ui") || strcmp(argv[2], "13") ||
-        strcmp(argv[3], "auto") || strlen(argv[4]) < strlen(mod) ||
-        strcmp(argv[4] + strlen(argv[4]) - strlen(mod), mod))
+    if (argc != 6 || strcmp(argv[1], "play-ui") || strcmp(argv[2], "--allow-unsigned-mods") ||
+        strcmp(argv[3], "13") || strcmp(argv[4], "auto") || strlen(argv[5]) < strlen(mod) ||
+        strcmp(argv[5] + strlen(argv[5]) - strlen(mod), mod))
         return 2;
     return getchar() == EOF && feof(stdin) ? 0 : 3;
 }

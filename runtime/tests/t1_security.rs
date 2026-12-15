@@ -158,6 +158,46 @@ fn t1_probe_passes_under_hardened_policy() {
 }
 
 #[test]
+fn windows_test_java_uses_game_ui_without_additional_grants() -> anyhow::Result<()> {
+    use mxc_sdk::v1::policy::ClipboardPolicy;
+    let (_dir, opts, _listener) = fixture_setup();
+    let probe = probe_exe();
+    let java = opts.root.join("readonly/bin/java.exe");
+    let baseline = sandbox::request(&probe, &opts, None)?;
+    assert!(baseline.ui.unwrap().disable);
+    let files = baseline.filesystem.unwrap();
+    for (exe, gui, disabled) in [
+        (&probe, false, true),
+        (&java, false, !cfg!(windows)),
+        (&java, true, false),
+    ] {
+        let access = sandbox::GameAccess {
+            java: exe,
+            readonly: &[],
+            cwd: &opts.root.join("allowed"),
+            gui,
+            profile: None,
+            session: None,
+        };
+        let request = sandbox::request(&probe, &opts, Some(&access))?;
+        let ui = request.ui.unwrap();
+        assert_eq!(ui.disable, disabled);
+        assert_eq!(ui.clipboard, ClipboardPolicy::None);
+        assert!(!ui.allow_input_injection);
+        let network = request.network.unwrap();
+        let egress = network.egress.unwrap();
+        assert_eq!(egress.default, Some(NetworkAction::Deny));
+        assert!(egress.allow.is_none());
+        assert_eq!(network.ingress.unwrap().default, Some(NetworkAction::Deny));
+        let fs = request.filesystem.unwrap();
+        assert_eq!(fs.readwrite_paths, files.readwrite_paths);
+        assert_eq!(fs.readonly_paths, files.readonly_paths);
+        assert_eq!(fs.denied_paths, files.denied_paths);
+    }
+    Ok(())
+}
+
+#[test]
 fn rejects_read_grants_covering_probe_canaries() {
     let probe = probe_exe();
     let (dir, opts, _listener) = fixture_setup();

@@ -4,7 +4,7 @@ use mxc_sdk::v1::{self, WaitResult};
 use secure_zombie_buddy::{
     integrity::{require_real_dir, require_regular_file},
     probe::prepare_fixtures,
-    sandbox::{self, GameAccess, utf8},
+    sandbox::{self, GameAccess, jvm_path},
 };
 use std::{net::TcpListener, path::Path};
 
@@ -51,18 +51,18 @@ fn run_in_sandbox(gui: bool, library: &str) -> Result<()> {
     opts.network_target = Some(listener.local_addr()?);
     let home = opts.root.join("allowed");
     let mut argv = vec![
-        utf8(&java)?,
+        jvm_path(&java)?,
         "-Djava.awt.headless=true".into(),
         "--enable-native-access=ALL-UNNAMED".into(),
-        format!("-Dnative.lib={}", utf8(&native)?),
-        format!("-Djava.io.tmpdir={}", utf8(&home)?),
-        format!("-Duser.home={}", utf8(&home)?),
+        format!("-Dnative.lib={}", jvm_path(&native)?),
+        format!("-Djava.io.tmpdir={}", jvm_path(&home)?),
+        format!("-Duser.home={}", jvm_path(&home)?),
         "-Xbatch".into(),
         "-XX:+PrintCompilation".into(),
-        format!("-javaagent:{}", utf8(&files.join("guard-agent.jar"))?),
-        format!("-javaagent:{}", utf8(&files.join("compat-agent.jar"))?),
+        format!("-javaagent:{}", jvm_path(&files.join("guard-agent.jar"))?),
+        format!("-javaagent:{}", jvm_path(&files.join("compat-agent.jar"))?),
         "-cp".into(),
-        utf8(&files.join("classes"))?,
+        jvm_path(&files.join("classes"))?,
         "compat.SandboxJvmDriver".into(),
     ];
     if library == "SZB_TEST_METAL_LIB" {

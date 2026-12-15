@@ -35,7 +35,7 @@ public final class Launcher {
     Process session;
     String lastServer = "";
 
-    record Options(String version, int memory, List<Path> selected, boolean skipLauncher) {
+    record Options(String version, int memory, List<Path> selected, boolean skipLauncher, boolean allowUnsignedMods) {
         Options {
             if ((!version.isEmpty() && !version.matches(VERSION_PATTERN))
                     || memory < MIN_GB || memory > MAX_GB
@@ -45,7 +45,7 @@ public final class Launcher {
         }
 
         static Options read(Path path) throws IOException {
-            if (Files.notExists(path)) return new Options("", DEFAULT_GB, List.of(), false);
+            if (Files.notExists(path)) return new Options("", DEFAULT_GB, List.of(), false, false);
             Properties p = new Properties();
             try (var in = Files.newInputStream(path, NOFOLLOW_LINKS)) { p.load(in); }
             List<Path> mods = new ArrayList<>();
@@ -54,11 +54,12 @@ public final class Launcher {
             if (!SCREENS.contains(p.getProperty("screen", "auto"))) throw new IllegalArgumentException("Invalid display");
             String gb = p.getProperty("memory", "");
             if (!gb.matches("[1-9][0-9]?")) throw new IllegalArgumentException("Invalid memory");
-            return new Options(p.getProperty("version", ""), Integer.parseInt(gb), mods, "true".equals(p.getProperty("skipLauncher")));
+            return new Options(p.getProperty("version", ""), Integer.parseInt(gb), mods,
+                    "true".equals(p.getProperty("skipLauncher")), "true".equals(p.getProperty("allow_unsigned_mods")));
         }
 
         Options withMods(List<Path> mods) {
-            return new Options(version, memory, mods, skipLauncher);
+            return new Options(version, memory, mods, skipLauncher, allowUnsignedMods);
         }
 
         void write(Path path) throws IOException {
@@ -66,6 +67,7 @@ public final class Launcher {
             p.setProperty("version", version);
             p.setProperty("memory", Integer.toString(memory));
             p.setProperty("skipLauncher", Boolean.toString(skipLauncher));
+            p.setProperty("allow_unsigned_mods", Boolean.toString(allowUnsignedMods));
             for (int i=0; i<selected.size(); i++) p.setProperty("mod." + i, selected.get(i).toString());
             Files.createDirectories(path.getParent());
             Path temp = Files.createTempFile(path.getParent(), "launcher-", ".tmp");
@@ -76,7 +78,10 @@ public final class Launcher {
         }
 
         ProcessBuilder command(String exe, Path common, String server) throws IOException {
-            var args = new ArrayList<>(List.of(exe, server == null ? "play-ui" : "multiplayer-ui", Integer.toString(memory), "auto"));
+            var args = new ArrayList<>(List.of(exe, server == null ? "play-ui" : "multiplayer-ui"));
+            if (allowUnsignedMods) args.add("--allow-unsigned-mods");
+            args.add(Integer.toString(memory));
+            args.add("auto");
             if (server != null) args.add(server);
             for (Path path : selected) {
                 if (!Files.isDirectory(path, NOFOLLOW_LINKS)) throw new IOException("mod directory");
@@ -555,11 +560,14 @@ public final class Launcher {
         limit.setPreferredSize(new Dimension(454,37));
         limit.add(memory);
         limit.add(row(amount, link(tr("기본값","Reset"), () -> memory.setValue(DEFAULT_GB))), BorderLayout.EAST);
+        var unsigned = toggle(tr("서명 없는 Java 모드 허용", "Allow unsigned Java mods"), options.allowUnsignedMods);
         var skip = toggle(tr("Steam에서 런처 건너뛰기", "Skip launcher in Steam"), options.skipLauncher);
         var panel = Box.createVerticalBox();
         panel.add(section(tr("게임", "Game")));
         panel.add(setting(tr("게임 버전","Game version"), versions));
         panel.add(setting(tr("메모리 한도","Memory limit"), limit));
+        panel.add(row(unsigned, Box.createHorizontalGlue(),
+                label(tr("출처를 아는 모드만 승인하세요.", "Only approve mods you trust."), 13, MUTE)));
         panel.add(Box.createVerticalStrut(18));
         panel.add(section("Steam"));
         panel.add(Box.createVerticalStrut(10));
@@ -584,7 +592,7 @@ public final class Launcher {
         var apply = primary(tr("적용","Apply"), () -> {
             if (versions.index < 0) { error(tr("게임 버전을 선택하세요.", "Choose a game version.")); return; }
             save(new Options(versions.index==0 ? "" : builds.get(versions.index),
-                    memory.getValue(), options.selected, skip.isSelected()));
+                    memory.getValue(), options.selected, skip.isSelected(), unsigned.isSelected()));
         });
         page(settings.getText(), link(tr("제작 정보", "Credits"), this::credits), panel, actions(apply));
     }

@@ -267,6 +267,29 @@ pub fn utf8(path: &Path) -> Result<String> {
     Ok(value.into())
 }
 
+/// Windows java.exe resolves its runtime and arguments through narrow strings.
+/// Use an ASCII spelling only if the OS confirms it names the exact same file.
+pub fn jvm_path(path: &Path) -> Result<String> {
+    let value = utf8(path)?;
+    #[cfg(windows)]
+    if !value.is_ascii() {
+        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+        let wide: Vec<_> = value.encode_utf16().chain([0]).collect();
+        let mut buf = vec![0_u16; 32768];
+        // SAFETY: wide is NUL-terminated and buf holds the specified number of UTF-16 units.
+        let n = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) }
+            as usize;
+        ensure!(n > 0 && n < buf.len(), "Windows JVM path unavailable");
+        let short = String::from_utf16(&buf[..n])?;
+        ensure!(
+            short.is_ascii() && Path::new(&short).canonicalize()? == path.canonicalize()?,
+            "Windows JVM requires an unambiguous ASCII path"
+        );
+        return Ok(short);
+    }
+    Ok(value)
+}
+
 fn probe_command(probe_exe: &Path, opts: &ProbeOptions) -> Result<String> {
     let root = &opts.root;
     let secret = &opts.secret;
@@ -343,6 +366,12 @@ pub fn request(
         writable.extend_from_slice(&data.writable);
     }
     let gui = game.is_some_and(|g| g.gui);
+    // Windows java.exe initializes native controls even with AWT headless.
+    // This grants no game profile or network session to a test JVM.
+    let windows_test_java = cfg!(windows)
+        && game.is_some_and(|g| {
+            !g.gui && g.profile.is_none() && g.session.is_none() && g.java.ends_with("java.exe")
+        });
     let session = game.and_then(|g| g.session);
     if let Some(mp) = session {
         ensure!(gui && mp.client_port >= 1024, "invalid multiplayer session");
@@ -432,7 +461,7 @@ pub fn request(
             runtime_config: None,
         }),
         ui: Some(UiPolicy {
-            disable: !gui,
+            disable: !(gui || windows_test_java),
             clipboard: ClipboardPolicy::None,
             allow_input_injection: false,
         }),
@@ -454,7 +483,7 @@ pub fn verified_jvm(
     timeout_ms: Option<u32>,
 ) -> Result<ContainerRequest> {
     ensure!(
-        argv.first() == Some(&utf8(access.java)?),
+        argv.first() == Some(&jvm_path(access.java)?),
         "unexpected JVM executable"
     );
     let mut req = request(probe, opts, Some(access))?;

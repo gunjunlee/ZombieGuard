@@ -9,7 +9,7 @@ use secure_zombie_buddy::{
     play::{self, Profile},
     policy::ScanPolicy,
     probe::prepare_fixtures,
-    sandbox::{self, GameAccess, utf8},
+    sandbox::{self, GameAccess, jvm_path},
     scanner::scan_paths,
 };
 use serde::Deserialize;
@@ -26,7 +26,10 @@ mod catalog;
 const UPSTREAM_WORKSHOP_ID: u64 = 3619862853;
 const MAX_WORKSHOP_CONFIG_BYTES: u64 = 4096;
 const MAX_AGENT_BYTES: u64 = 256 * 1024 * 1024;
-const AGENT_OPTIONS: &str = "policy=prompt,allow_unsigned_mods=false,prop_prefix=zb";
+
+fn agent_options(allow_unsigned: bool) -> String {
+    format!("policy=prompt,allow_unsigned_mods={allow_unsigned},prop_prefix=zb")
+}
 
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
@@ -68,16 +71,16 @@ fn launcher(steam: bool) -> Result<u8> {
     ensure!(sha256_file(&ui)? == expected, "launcher UI hash mismatch");
     let game = discover_game()?;
     // The trusted desktop process has no game or Workshop classes on its classpath.
-    let mut cmd = std::process::Command::new(&game.java);
+    let mut cmd = std::process::Command::new(jvm_path(&game.java)?);
     cmd.current_dir(ui.parent().context("missing UI directory")?)
         .args([
             "-Xmx192m",
             "-Dapple.awt.application.name=ZombieGuard",
             "-jar",
         ])
-        .arg(utf8(&ui)?)
-        .arg(utf8(&exe)?)
-        .arg(utf8(steam_library(&game.root)?)?)
+        .arg(jvm_path(&ui)?)
+        .arg(jvm_path(&exe)?)
+        .arg(jvm_path(steam_library(&game.root)?)?)
         .arg(game.steam_build_id.as_deref().unwrap_or_default());
     if steam {
         cmd.arg("steam");
@@ -115,13 +118,19 @@ fn launcher(steam: bool) -> Result<u8> {
     Ok(if cmd.status()?.success() { 0 } else { 1 })
 }
 
-fn parse_args(args: &[String]) -> Result<(&str, &[String])> {
+fn parse_args(args: &[String]) -> Result<(&str, &[String], bool)> {
     let (mode, inputs) = args.split_first().context("expected a command")?;
     let mode = mode.as_str();
+    let (inputs, allow_unsigned) = match (mode, inputs) {
+        ("play-ui" | "multiplayer-ui", [flag, rest @ ..]) if flag == "--allow-unsigned-mods" => {
+            (rest, true)
+        }
+        _ => (inputs, false),
+    };
     let plain_inputs = || inputs.iter().all(|input| !input.starts_with('-'));
     match mode {
         // Steam appends the original game command. Never run it or import its flags.
-        "steam" => return Ok((mode, &[])),
+        "steam" => return Ok((mode, &[], false)),
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         "backup" if inputs.is_empty() => {}
         #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -144,14 +153,14 @@ fn parse_args(args: &[String]) -> Result<(&str, &[String])> {
             "usage: szb-launch steam %command% | [play|multiplayer IPv4[:PORT]|play-smoke] [MOD_DIR ...] | ready | discover | probe | backup | restore ID | import (settings|worlds) [MODE/WORLD ...] | render-test FIXTURE | (run|smoke) AGENT.jar [MOD_DIR ...] | test AGENT.jar SUITE_DIR"
         ),
     }
-    Ok((mode, inputs))
+    Ok((mode, inputs, allow_unsigned))
 }
 
 fn launch(args: &[String]) -> Result<u8> {
     if args.is_empty() {
         return launcher(false);
     }
-    let (mode, inputs) = parse_args(args)?;
+    let (mode, inputs, allow_unsigned) = parse_args(args)?;
     if mode == "steam" {
         return launcher(true);
     }
@@ -259,7 +268,7 @@ fn launch(args: &[String]) -> Result<u8> {
             (6144, None, inputs)
         };
         let mut argv = jvm_args(&game, &home, heap)?;
-        let mut agent_opts = String::from(AGENT_OPTIONS);
+        let mut agent_opts = agent_options(allow_unsigned);
         if stop.is_some() {
             agent_opts.push_str(",launcher_stop");
         }
@@ -270,7 +279,7 @@ fn launch(args: &[String]) -> Result<u8> {
         } else {
             (None, inputs)
         };
-        let mut classpath = vec![PathBuf::from(utf8(&game.main_jar)?)];
+        let mut classpath = vec![PathBuf::from(jvm_path(&game.main_jar)?)];
         let mut profile = None;
         let mut catalog = catalog::Catalog::default();
         let zomboid = home.join("Zomboid");
@@ -281,12 +290,12 @@ fn launch(args: &[String]) -> Result<u8> {
                 "missing test suite"
             );
             access.push(suite.clone());
-            let suite = PathBuf::from(utf8(&suite)?);
+            let suite = PathBuf::from(jvm_path(&suite)?);
             classpath.extend([suite.clone(), suite.join("deps/*")]);
             let patches = require_regular_file(&suite.join("testpatches.jar"), "test patches")?;
             agent_opts.push_str(&format!(
                 ",patches_jar={}:me.zed_0xff.zombie_buddy.testpatches",
-                utf8(&patches)?
+                jvm_path(&patches)?
             ));
             "PatchedSuite"
         } else {
@@ -343,7 +352,7 @@ fn launch(args: &[String]) -> Result<u8> {
             }
             "zombie.gameStates.MainScreenState"
         };
-        argv.push(format!("-javaagent:{}={agent_opts}", utf8(&jar)?));
+        argv.push(format!("-javaagent:{}={agent_opts}", jvm_path(&jar)?));
         argv.extend([
             "-cp".to_owned(),
             std::env::join_paths(classpath)?
@@ -410,7 +419,7 @@ fn launch_settings(memory: &str, display: &str) -> Result<(u32, Option<String>)>
 
 fn jvm_args(game: &GameInstall, home: &Path, heap: u32) -> Result<Vec<String>> {
     let mut argv = vec![
-        utf8(&game.java)?,
+        jvm_path(&game.java)?,
         "-Djava.awt.headless=true".into(),
         "--enable-native-access=ALL-UNNAMED".into(),
         "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED".into(),
@@ -418,9 +427,9 @@ fn jvm_args(game: &GameInstall, home: &Path, heap: u32) -> Result<Vec<String>> {
         "-XX:-CreateCoredumpOnCrash".into(),
         format!("-Xmx{heap}m"),
         "-XX:+UseZGC".into(),
-        format!("-Djava.library.path={}", utf8(&game.native_dir)?),
-        format!("-Duser.home={}", utf8(home)?),
-        format!("-Djava.io.tmpdir={}", utf8(home)?),
+        format!("-Djava.library.path={}", jvm_path(&game.native_dir)?),
+        format!("-Duser.home={}", jvm_path(home)?),
+        format!("-Djava.io.tmpdir={}", jvm_path(home)?),
     ];
     if cfg!(target_os = "macos") {
         argv.push("-XstartOnFirstThread".into());
@@ -833,11 +842,41 @@ mod tests {
                 "multiplayer".into(),
                 "192.0.2.1".into(),
             ];
-            let (mode, rest) = parse_args(&args).unwrap();
+            let (mode, rest, allow_unsigned) = parse_args(&args).unwrap();
             assert_eq!(mode, "steam");
             assert!(rest.is_empty());
+            assert!(!allow_unsigned);
         }
     }
+    #[test]
+    fn unsigned_mods_need_explicit_ui_opt_in_and_still_prompt() {
+        let flag = "--allow-unsigned-mods";
+        for mode in ["play-ui", "multiplayer-ui"] {
+            let mut args = vec![mode.to_string(), "6".into(), "auto".into()];
+            if mode == "multiplayer-ui" {
+                args.push("192.0.2.1".into());
+            }
+            let (_, _, default) = parse_args(&args).unwrap();
+            assert_eq!(
+                agent_options(default),
+                "policy=prompt,allow_unsigned_mods=false,prop_prefix=zb"
+            );
+            args.insert(1, flag.into());
+            let (_, rest, enabled) = parse_args(&args).unwrap();
+            assert_eq!(rest, &args[2..]);
+            assert_eq!(
+                agent_options(enabled),
+                "policy=prompt,allow_unsigned_mods=true,prop_prefix=zb"
+            );
+            args.push(flag.into());
+            assert!(parse_args(&args).is_err());
+        }
+        for mode in ["play", "run", "multiplayer", "smoke", "play-smoke"] {
+            assert!(parse_args(&[mode.into(), flag.into()]).is_err());
+        }
+        assert!(!parse_args(&["steam".into(), flag.into()]).unwrap().2);
+    }
+
     #[test]
     fn no_launch_override() {
         for arg in ["--exec", "--no-probe", "--no-yara", "--policy", "--java"] {
@@ -883,7 +922,8 @@ mod tests {
             fs::create_dir(&src).unwrap();
             fs::create_dir(&dst).unwrap();
             fs::write(src.join("mod.info"), format!("id={id}\n")).unwrap();
-            assert!(stage_mods(&dst, &[utf8(&src).unwrap()], &mut ModBudget::default()).is_err());
+            let path = sandbox::utf8(&src).unwrap();
+            assert!(stage_mods(&dst, &[path], &mut ModBudget::default()).is_err());
         }
     }
 
