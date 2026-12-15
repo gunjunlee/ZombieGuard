@@ -25,6 +25,7 @@ def baseline_state():
         "schema": "szb-maintenance-state/v1",
         "game_branches": {"pre-release": {"buildid": 27293603}, "public": {"buildid": 27379912}},
         "viewpoint_updated": 1797274661,
+        "moogl_updated": 1797300974,
     }
 
 
@@ -33,6 +34,7 @@ class WatchUpdatesTests(unittest.TestCase):
         state = wu.load_state(ROOT / "maintenance-state.json")
         self.assertEqual(state["game_branches"]["public"], 27379912)
         self.assertIsInstance(state["viewpoint_updated"], int)
+        self.assertEqual(state["moogl_updated"], 1797300974)
 
     def test_current_versions_reads_repo_pins(self):
         versions = wu.current_versions()
@@ -83,11 +85,16 @@ class WatchUpdatesTests(unittest.TestCase):
         payload = {"response": {"publishedfiledetails": [{"time_updated": 1797274661}]}}
         with mock.patch.object(wu, "fetch", return_value=json.dumps(payload).encode()):
             self.assertEqual(wu.workshop_updated("3809306528"), 1797274661)
+        payload = {"response": {"publishedfiledetails": [{"time_updated": 1797300974}]}}
+        with mock.patch.object(wu, "fetch", return_value=json.dumps(payload).encode()):
+            self.assertEqual(wu.workshop_updated("3854597699"), 1797300974)
 
     def test_workshop_updated_rejects_missing_timestamp(self):
         with mock.patch.object(wu, "fetch", return_value=b'{"response":{"publishedfiledetails":[{}]}}'):
             with self.assertRaises(ValueError):
                 wu.workshop_updated("3809306528")
+            with self.assertRaises(ValueError):
+                wu.workshop_updated("3854597699")
 
     def test_osv_advisories_returns_sorted_findings_and_handles_empty(self):
         payload = {
@@ -122,10 +129,16 @@ class WatchUpdatesTests(unittest.TestCase):
             bad_build.write_text(json.dumps(data), encoding="utf-8")
             with self.assertRaises(wu.StateError):
                 wu.load_state(bad_build)
+            missing_moogl = pathlib.Path(tmp) / "missing-moogl.json"
+            data = baseline_state()
+            del data["moogl_updated"]
+            missing_moogl.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(wu.StateError):
+                wu.load_state(missing_moogl)
 
-    def test_compute_changes_includes_added_removed_changed_branches_and_viewpoint(self):
-        state = {"game_branches": {"removed": 10, "changed": 20, "same": 30}, "viewpoint_updated": 100}
-        snapshot = {"game_branches": {"added": 40, "changed": 21, "same": 30}, "viewpoint_updated": 101}
+    def test_compute_changes_includes_added_removed_changed_branches_and_workshops(self):
+        state = {"game_branches": {"removed": 10, "changed": 20, "same": 30}, "viewpoint_updated": 100, "moogl_updated": 200}
+        snapshot = {"game_branches": {"added": 40, "changed": 21, "same": 30}, "viewpoint_updated": 101, "moogl_updated": 201}
         changes = wu.compute_changes(state, snapshot)
         self.assertEqual(
             changes,
@@ -134,6 +147,7 @@ class WatchUpdatesTests(unittest.TestCase):
                 {"name": "game_branch_removed", "branch": "removed", "buildid": 10},
                 {"name": "game_branch_changed", "branch": "changed", "current": 20, "latest": 21},
                 {"name": "viewpoint_updated", "current": 100, "latest": 101},
+                {"name": "moogl_updated", "current": 200, "latest": 201},
             ],
         )
 
@@ -146,7 +160,7 @@ class WatchUpdatesTests(unittest.TestCase):
             state = wu.load_state(path)
             changes = wu.compute_changes(
                 state,
-                {"game_branches": {"pre-release": 27293603, "public": 27379999}, "viewpoint_updated": 1797274661},
+                {"game_branches": {"pre-release": 27293603, "public": 27379999}, "viewpoint_updated": 1797274661, "moogl_updated": 1797300974},
             )
         self.assertEqual(len(changes), 1)
         self.assertEqual(changes[0]["name"], "game_branch_changed")
@@ -154,7 +168,11 @@ class WatchUpdatesTests(unittest.TestCase):
     def _mock_network(self):
         return [
             mock.patch.object(wu, "latest_game_branches", return_value={"pre-release": 27293603, "public": 27379912}),
-            mock.patch.object(wu, "workshop_updated", return_value=1797274661),
+            mock.patch.object(
+                wu,
+                "workshop_updated",
+                side_effect=lambda item_id: {"3809306528": 1797274661, "3854597699": 1797300974}[item_id],
+            ),
             mock.patch.object(wu, "latest_crate", return_value="9.9.9"),
             mock.patch.object(wu, "latest_maven", return_value="9.9.9"),
             mock.patch.object(wu, "osv_advisories", return_value=[]),
@@ -179,7 +197,8 @@ class WatchUpdatesTests(unittest.TestCase):
             report = json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual(report["changes"], [])
             self.assertFalse(report["reverify_required"])
-            self.assertIn("No game/Viewpoint baseline changes detected", summary.read_text(encoding="utf-8"))
+            self.assertEqual(report["moogl_updated"], 1797300974)
+            self.assertIn("No game/Viewpoint/MooGL baseline changes detected", summary.read_text(encoding="utf-8"))
 
     def test_main_change_exits_nonzero_requests_reverification_and_keeps_baseline(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -191,7 +210,11 @@ class WatchUpdatesTests(unittest.TestCase):
             summary = tmp_path / "summary.md"
             patches = [
                 mock.patch.object(wu, "latest_game_branches", return_value={"pre-release": 27293603, "public": 27379999, "beta": 123}),
-                mock.patch.object(wu, "workshop_updated", return_value=1797274999),
+                mock.patch.object(
+                    wu,
+                    "workshop_updated",
+                    side_effect=lambda item_id: {"3809306528": 1797274999, "3854597699": 1797301999}[item_id],
+                ),
                 mock.patch.object(wu, "latest_crate", return_value="1.2.0"),
                 mock.patch.object(wu, "latest_maven", return_value="1.0.0"),
                 mock.patch.object(wu, "osv_advisories", return_value=[]),
@@ -208,10 +231,12 @@ class WatchUpdatesTests(unittest.TestCase):
             names = [(c["name"], c.get("branch")) for c in report["changes"]]
             self.assertIn(("game_branch_changed", "public"), names)
             self.assertIn(("game_branch_added", "beta"), names)
+            self.assertIn(("moogl_updated", None), names)
             self.assertTrue(report["reverify_required"])
             summary_text = summary.read_text(encoding="utf-8")
             self.assertIn("Re-verification required", summary_text)
             self.assertIn("added branch `beta`", summary_text)
+            self.assertIn("MooGL Workshop updated", summary_text)
             self.assertIn("baseline was not promoted", summary_text)
             self.assertEqual(state.read_text(encoding="utf-8"), original)
 

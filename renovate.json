@@ -6,6 +6,7 @@
     ":semanticCommits",
     "helpers:pinGitHubActionDigests"
   ],
+  "forkProcessing": "enabled",
   "timezone": "UTC",
   "schedule": ["before 5am on monday"],
   "labels": ["dependencies"],

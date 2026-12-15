@@ -2,8 +2,8 @@
 
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
-use std::fs::File;
-use std::io::{Read, Write};
+use std::fs::{File, Metadata, OpenOptions};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// SHA-256 of a file, streamed so large JARs do not need to fit in memory.
@@ -25,6 +25,64 @@ pub fn sha256_bytes(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     hex::encode(hasher.finalize())
+}
+
+pub(crate) fn is_reparse_or_symlink(meta: &Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Open a regular file without following a final symlink or reparse point.
+/// The opened handle is re-validated so a check-then-open swap cannot redirect it.
+pub fn open_regular(path: &Path) -> anyhow::Result<std::fs::File> {
+    let meta = std::fs::symlink_metadata(path)
+        .with_context(|| format!("inspecting regular file {}", path.display()))?;
+    if is_reparse_or_symlink(&meta) {
+        bail!(
+            "regular file {} must not be a symlink or reparse point",
+            path.display()
+        );
+    }
+    if !meta.file_type().is_file() {
+        bail!("{} is not a regular file", path.display());
+    }
+
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = opts
+        .open(path)
+        .with_context(|| format!("opening regular file {}", path.display()))?;
+    let opened = file
+        .metadata()
+        .with_context(|| format!("inspecting opened regular file {}", path.display()))?;
+    if is_reparse_or_symlink(&opened) || !opened.is_file() {
+        bail!(
+            "regular file {} changed or is not a regular file",
+            path.display()
+        );
+    }
+    Ok(file)
 }
 
 /// Refuse symlinks, junctions, and other reparse points where a trusted file is
@@ -61,44 +119,6 @@ pub fn require_real_dir(path: &Path, what: &str) -> Result<PathBuf> {
     std::fs::canonicalize(path).with_context(|| format!("resolving {what} {}", path.display()))
 }
 
-fn is_reparse_or_symlink(meta: &std::fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
-    }
-    false
-}
-
-/// Write a file atomically with restrictive permissions where supported.
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension(format!(
-        "{}.tmp",
-        path.extension().and_then(|e| e.to_str()).unwrap_or("file")
-    ));
-    {
-        let mut f = File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
-        f.write_all(bytes)?;
-        f.sync_all().ok();
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)).ok();
-    }
-    std::fs::rename(&tmp, path).with_context(|| format!("renaming into {}", path.display()))?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,5 +141,9 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
         assert!(require_regular_file(&link, "test file").is_err());
         assert!(require_regular_file(&target, "test file").is_ok());
+        assert!(open_regular(&link).is_err());
+        assert!(open_regular(&target).is_ok());
+        assert!(open_regular(dir.path()).is_err());
+        assert!(open_regular(Path::new("/dev/null")).is_err());
     }
 }

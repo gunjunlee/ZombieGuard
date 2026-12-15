@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read-only update monitor for Secure ZombieBuddy.
 
-Compares public Project Zomboid branch Build IDs and Viewpoint Workshop metadata
+Compares public Project Zomboid branch Build IDs and Viewpoint/MooGL Workshop metadata
 against the checked-in maintenance-state.json snapshot, and reports dependency
 versions and OSV advisories. Never downloads game files, writes to GitHub,
 creates issues, promotes a baseline, or tracks upstream ZombieBuddy releases.
@@ -20,6 +20,7 @@ UA = {"User-Agent": "secure-zombie-buddy-watcher/0.3"}
 
 GAME_APP_ID = "108600"
 VIEWPOINT_ITEM_ID = "3809306528"
+MOOGL_ITEM_ID = "3854597699"
 STATE_SCHEMA = "szb-maintenance-state/v1"
 
 DEPENDENCIES = {
@@ -109,7 +110,7 @@ def workshop_updated(item_id: str = VIEWPOINT_ITEM_ID) -> int:
     data = json.loads(raw.decode("utf-8"))
     details = data.get("response", {}).get("publishedfiledetails", [])
     if not details or details[0].get("time_updated") is None:
-        raise ValueError("Viewpoint Workshop metadata missing time_updated")
+        raise ValueError(f"Workshop item {item_id} metadata missing time_updated")
     return int(details[0]["time_updated"])
 
 
@@ -176,12 +177,16 @@ def load_state(path: pathlib.Path) -> dict:
         if not isinstance(buildid, int) or isinstance(buildid, bool):
             raise StateError(f"game_branches.{name}.buildid must be an integer")
         parsed_branches[str(name)] = buildid
-    viewpoint = data.get("viewpoint_updated")
-    if not isinstance(viewpoint, int) or isinstance(viewpoint, bool):
-        raise StateError("viewpoint_updated must be an integer")
+    timestamps = {}
+    for field in ("viewpoint_updated", "moogl_updated"):
+        value = data.get(field)
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise StateError(f"{field} must be an integer")
+        timestamps[field] = value
     return {
         "game_branches": parsed_branches,
-        "viewpoint_updated": viewpoint,
+        "viewpoint_updated": timestamps["viewpoint_updated"],
+        "moogl_updated": timestamps["moogl_updated"],
     }
 
 
@@ -207,14 +212,18 @@ def compute_changes(state: dict, snapshot: dict) -> list[dict]:
                     "latest": new_branches[name],
                 }
             )
-    if state["viewpoint_updated"] != snapshot["viewpoint_updated"]:
-        changes.append(
-            {
-                "name": "viewpoint_updated",
-                "current": state["viewpoint_updated"],
-                "latest": snapshot["viewpoint_updated"],
-            }
-        )
+    for field, name in (
+        ("viewpoint_updated", "viewpoint_updated"),
+        ("moogl_updated", "moogl_updated"),
+    ):
+        if state[field] != snapshot[field]:
+            changes.append(
+                {
+                    "name": name,
+                    "current": state[field],
+                    "latest": snapshot[field],
+                }
+            )
     return changes
 
 
@@ -222,7 +231,7 @@ def write_summary(path: pathlib.Path, output: dict) -> None:
     lines = ["## Secure ZombieBuddy maintenance monitor", ""]
     if output["changes"]:
         lines.append(
-            "**Re-verification required:** game/Viewpoint metadata changed. "
+            "**Re-verification required:** game/Viewpoint/MooGL metadata changed. "
             "Re-verify current binaries on a licensed environment before updating "
             "`maintenance-state.json`; the baseline was not promoted."
         )
@@ -236,12 +245,16 @@ def write_summary(path: pathlib.Path, output: dict) -> None:
                 lines.append(
                     f"- branch `{change['branch']}`: Build ID {change['current']} -> {change['latest']}"
                 )
-            else:
+            elif change["name"] == "viewpoint_updated":
                 lines.append(
                     f"- Viewpoint Workshop updated: {change['current']} -> {change['latest']}"
                 )
+            elif change["name"] == "moogl_updated":
+                lines.append(
+                    f"- MooGL Workshop updated: {change['current']} -> {change['latest']}"
+                )
     else:
-        lines.append("No game/Viewpoint baseline changes detected.")
+        lines.append("No game/Viewpoint/MooGL baseline changes detected.")
     advisories = output["dependencies"]["advisories"]
     if advisories:
         lines.append("")
@@ -273,6 +286,12 @@ def collect(now: int, state_path: pathlib.Path = STATE) -> dict:
         viewpoint_updated = workshop_updated(VIEWPOINT_ITEM_ID)
     except Exception as exc:
         errors.append(f"viewpoint_updated: {exc}")
+
+    moogl_updated = None
+    try:
+        moogl_updated = workshop_updated(MOOGL_ITEM_ID)
+    except Exception as exc:
+        errors.append(f"moogl_updated: {exc}")
 
     latest_deps = {}
     probes = {
@@ -311,12 +330,18 @@ def collect(now: int, state_path: pathlib.Path = STATE) -> dict:
             advisories.append({"name": name, "version": cur, "vulns": vulns})
 
     changes = []
-    if state is not None and game_branches is not None and viewpoint_updated is not None:
+    if (
+        state is not None
+        and game_branches is not None
+        and viewpoint_updated is not None
+        and moogl_updated is not None
+    ):
         changes = compute_changes(
             state,
             {
                 "game_branches": game_branches,
                 "viewpoint_updated": viewpoint_updated,
+                "moogl_updated": moogl_updated,
             },
         )
 
@@ -326,6 +351,7 @@ def collect(now: int, state_path: pathlib.Path = STATE) -> dict:
         "state_schema": STATE_SCHEMA,
         "game_branches": game_branches,
         "viewpoint_updated": viewpoint_updated,
+        "moogl_updated": moogl_updated,
         "dependencies": {
             "current": current,
             "latest": latest_deps,
@@ -337,7 +363,7 @@ def collect(now: int, state_path: pathlib.Path = STATE) -> dict:
         "errors": errors,
         "notes": [
             "Dependency updates are handled by Renovate; this report is read-only.",
-            "Project Zomboid/Viewpoint changes require a licensed local/self-hosted run for T3/T4 validation.",
+            "Project Zomboid/Viewpoint/MooGL changes require a licensed local/self-hosted run for T3/T4 validation.",
             "The checked-in maintenance-state.json baseline is never promoted automatically.",
             "This watcher never downloads game files, never creates issues, and never tracks upstream ZombieBuddy releases.",
         ],

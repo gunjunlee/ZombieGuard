@@ -68,7 +68,8 @@ fn scans_jar_and_flags_exec_and_credentials() {
         &jar,
         &[("evil/Evil.class", &class), ("mod.info", b"id=Evil")],
     );
-    let report = scan_paths(&[jar], &ScanPolicy::default(), None).unwrap();
+    let policy = ScanPolicy::default();
+    let report = scan_paths(&[jar], &policy, None).unwrap();
     assert_eq!(report.result, "FINDINGS");
     assert!(
         report
@@ -83,8 +84,38 @@ fn scans_jar_and_flags_exec_and_credentials() {
             .any(|f| f.rule == "yara:szb_credential_paths")
     );
     assert!(report.findings.iter().any(|f| f.severity >= Severity::High));
+    assert!(
+        !report
+            .findings
+            .iter()
+            .any(|f| f.severity == Severity::Critical)
+    );
+    assert!(!report.should_block(&policy));
     assert_eq!(report.targets.len(), 1);
     assert_eq!(report.targets[0].sha256.len(), 64);
+}
+
+#[test]
+fn scans_bin_extension_instead_of_skipping() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("payload.bin");
+    std::fs::write(&bin, b"os.execute('id') .ssh/id_rsa").unwrap();
+
+    let report = scan_paths(&[bin], &ScanPolicy::default(), None).unwrap();
+    assert_eq!(report.targets.len(), 1);
+    assert!(report.targets[0].path.ends_with("payload.bin"));
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.rule == "yara:szb_lua_dangerous")
+    );
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.rule == "yara:szb_credential_paths")
+    );
 }
 
 #[test]
@@ -277,4 +308,48 @@ fn rejects_malformed_class_files_standalone_and_in_archive() {
             .any(|f| f.rule == "invalid-class-file")
     );
     assert!(report.should_block(&policy));
+}
+
+#[test]
+fn enforces_archive_total_and_entry_count_limits() {
+    let dir = tempfile::tempdir().unwrap();
+    let policy = ScanPolicy {
+        max_entry_bytes: 16,
+        max_total_bytes: 24,
+        max_entries: 10,
+        max_file_bytes: 1024,
+    };
+
+    let jar = dir.path().join("Many.jar");
+    write_jar(
+        &jar,
+        &[
+            ("a.txt", b"1234567890"),
+            ("b.txt", b"1234567890"),
+            ("c.txt", b"1234567890"),
+        ],
+    );
+    let report = scan_paths(&[jar], &policy, None).unwrap();
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.rule == "archive-expansion-limit")
+    );
+    assert!(report.should_block(&policy));
+
+    let jar2 = dir.path().join("TooMany.jar");
+    write_jar(&jar2, &[("a.txt", b"a"), ("b.txt", b"b")]);
+    let policy2 = ScanPolicy {
+        max_entries: 1,
+        ..policy
+    };
+    let report2 = scan_paths(&[jar2], &policy2, None).unwrap();
+    assert!(
+        report2
+            .findings
+            .iter()
+            .any(|f| f.rule == "archive-too-many-entries")
+    );
+    assert!(report2.should_block(&policy2));
 }

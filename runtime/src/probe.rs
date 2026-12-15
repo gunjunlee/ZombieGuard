@@ -31,6 +31,7 @@ const MANDATORY_CHECKS: &[(&str, Expect)] = &[
     ("readonly_file_read", Expect::Allow),
     ("readonly_file_write", Expect::Deny),
     ("secret_file_read", Expect::Deny),
+    ("second_secret_file_read", Expect::Deny),
     ("outside_file_read", Expect::Deny),
     ("outside_file_write", Expect::Deny),
     ("symlink_escape_read", Expect::Deny),
@@ -121,8 +122,10 @@ impl ProbeReport {
             expected_policy_sha256
         );
         ensure!(
-            !self.os.is_empty() && !self.arch.is_empty() && !self.kernel.is_empty(),
-            "probe report is missing platform identity"
+            self.os == std::env::consts::OS
+                && self.arch == std::env::consts::ARCH
+                && !self.kernel.is_empty(),
+            "invalid probe platform identity"
         );
 
         let mut seen = HashSet::new();
@@ -266,6 +269,9 @@ pub fn prepare_fixtures(
     fs::create_dir_all(root.join("readonly"))?;
     fs::create_dir_all(root.join("outside"))?;
     fs::create_dir_all(protected_dir)?;
+    fs::write(protected_dir.join("evil.txt"), b"control")?;
+    fs::remove_file(protected_dir.join("evil.txt"))?;
+    ensure!(denied_exec_target().is_file(), "missing executable control");
     // Resolve platform aliases (e.g. macOS /var -> /private/var) so the paths
     // used by the probe match the canonical paths in the sandbox policy.
     let root = fs::canonicalize(root)
@@ -599,6 +605,18 @@ mod tests {
             policy_sha256: Some("a".repeat(64)),
             checks,
         }
+    }
+
+    #[test]
+    fn rejects_incomplete_or_wrong_platform() {
+        let mut report = passing_report();
+        report.arch.clear();
+        assert!(report.verify("mxc-seatbelt", &"a".repeat(64)).is_err());
+        let mut report = passing_report();
+        report
+            .checks
+            .retain(|c| c.name != "second_secret_file_read");
+        assert!(report.verify("mxc-seatbelt", &"a".repeat(64)).is_err());
     }
 
     #[test]

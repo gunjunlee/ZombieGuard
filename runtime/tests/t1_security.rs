@@ -244,8 +244,63 @@ fn mutation_allowing_network_is_detected() {
     let probe = probe_exe();
     assert!(probe.is_file(), "probe binary missing: {}", probe.display());
     let (_dir, opts, _listener) = fixture_setup();
-    let req = high_level_request(&probe, &opts, opts.network_target, false, true);
-    let (code, report) = run_probe_request(req);
+    #[cfg(not(target_os = "linux"))]
+    let (code, report) = run_probe_request(high_level_request(
+        &probe,
+        &opts,
+        opts.network_target,
+        false,
+        true,
+    ));
+    #[cfg(target_os = "linux")]
+    let (code, report) = {
+        // MXC refuses host loopback grants on Linux. Use Bubblewrap's shared
+        // network namespace for this negative control with only the trusted probe.
+        let mut bwrap = Command::new("bwrap");
+        bwrap.args([
+            "--die-with-parent",
+            "--unshare-all",
+            "--share-net",
+            "--clearenv",
+            "--ro-bind",
+            "/lib",
+            "/lib",
+            "--ro-bind-try",
+            "/lib64",
+            "/lib64",
+            "--ro-bind",
+            "/usr/lib",
+            "/usr/lib",
+            "--dev",
+            "/dev",
+            "--setenv",
+            "SZB_SANDBOX_BACKEND",
+            sandbox::backend_name(),
+            "--setenv",
+            "SZB_POLICY_SHA256",
+            TEST_POLICY_HASH,
+        ]);
+        for (flag, path) in [
+            ("--ro-bind", probe.clone()),
+            ("--bind", opts.root.join("allowed")),
+            ("--ro-bind", opts.root.join("readonly")),
+        ] {
+            bwrap.arg(flag).arg(&path).arg(&path);
+        }
+        let out = bwrap
+            .arg("--")
+            .args(probe_argv(&probe, &opts, opts.network_target))
+            .output()
+            .unwrap();
+        let report: ProbeReport = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
+            panic!(
+                "network control failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            )
+        });
+        assert_eq!(fail_names(&report), ["network_connect"]);
+        (out.status.code().unwrap(), report)
+    };
     assert_ne!(code, 0, "probe must exit nonzero when network is allowed");
     assert_eq!(
         report.result, "FAIL",

@@ -3,7 +3,7 @@ use anyhow::{Context, Result, bail, ensure};
 use mxc_sdk::v1::{self, WaitResult};
 use secure_zombie_buddy::{
     discover::{GameInstall, discover_game},
-    integrity::{require_real_dir, require_regular_file, sha256_bytes},
+    integrity::{open_regular, require_real_dir, require_regular_file, sha256_bytes},
     policy::ScanPolicy,
     probe::prepare_fixtures,
     sandbox::{self, GameAccess, quote_command, utf8},
@@ -92,11 +92,20 @@ fn launch(args: &[String]) -> Result<u8> {
             ));
             "PatchedSuite"
         } else {
-            stage_mods(&staging.join("mods"), &inputs[1..])?;
+            let ids = stage_mods(&staging.join("mods"), &inputs[1..])?;
             let zomboid = home.join("Zomboid");
             fs::create_dir(&zomboid)?;
             let mods = zomboid.join("mods");
             fs::create_dir(&mods)?;
+            if !ids.is_empty() {
+                let mut list = String::from("VERSION = 1,\n\nmods\n{\n    mod = ZombieBuddy,\n");
+                for id in &ids {
+                    list.push_str(&format!("    mod = {id},\n"));
+                }
+                list.push_str("}\n\nmaps\n{\n}\n");
+                fs::write(mods.join("default.txt"), list)?;
+                fs::write(mods.join("reset-mods-42_00.txt"), "")?;
+            }
             for entry in fs::read_dir(staging.join("mods"))? {
                 let entry = entry?;
                 let link = mods.join(entry.file_name());
@@ -129,22 +138,23 @@ fn launch(args: &[String]) -> Result<u8> {
             gui: mode != "test",
         };
         let mut req = sandbox::request(&probe, &opts, Some(&game_access))?;
-        verify(&mut req)?;
+        let mut check = req.clone();
         req.command = quote_command(&argv)?;
         req.timeout_ms = if mode == "run" { None } else { Some(120_000) };
+        // Bind the preflight to this launch, including the final command and timeout.
+        // The identifier correlates local requests. It is not an attestation.
+        let hash = sha256_bytes(format!("{req:?}").as_bytes());
+        sandbox::verify(&mut check, &hash)?;
+        req.environment = check.environment;
         if mode == "run" {
             eprintln!("Experimental session. Saves are temporary and removed at exit.");
         }
         return run(req, mode);
     };
-    let report = verify(&mut request)?;
+    let hash = sha256_bytes(format!("{request:?}").as_bytes());
+    let report = sandbox::verify(&mut request, &hash)?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(0)
-}
-
-fn verify(req: &mut v1::ContainerRequest) -> Result<secure_zombie_buddy::probe::ProbeReport> {
-    let hash = sha256_bytes(format!("{req:?}").as_bytes());
-    sandbox::verify(req, &hash)
 }
 
 fn jvm_args(game: &GameInstall, home: &Path) -> Result<Vec<String>> {
@@ -188,23 +198,43 @@ fn install_agent(staging: &Path, agent: &Path) -> Result<PathBuf> {
 }
 
 // Only a frozen, read-only snapshot of explicitly selected mods enters the sandbox.
-fn stage_mods(mods: &Path, inputs: &[String]) -> Result<()> {
+fn stage_mods(mods: &Path, inputs: &[String]) -> Result<Vec<String>> {
+    let mut ids = Vec::new();
     if inputs.is_empty() {
-        return Ok(());
+        return Ok(ids);
     }
     let mut limits = (50000, 2_u64 << 30);
     let mut staged = Vec::new();
     for input in inputs {
         let src = require_real_dir(Path::new(input), "mod directory")?;
         ensure!(!mods.starts_with(&src), "invalid mod root");
-        ensure!(
-            src.join("42/mod.info").is_file()
-                || src.join("common/mod.info").is_file()
-                || src.join("mod.info").is_file(),
-            "expected a mod directory with mod.info"
-        );
         let dst = mods.join(src.file_name().context("mod name")?);
         snapshot(&src, &dst, 0, &mut limits)?;
+        let info = ["42/mod.info", "common/mod.info", "mod.info"]
+            .map(|rel| dst.join(rel))
+            .into_iter()
+            .find(|f| f.is_file())
+            .context("missing mod.info")?;
+        ensure!(info.metadata()?.len() <= 65536, "mod.info is too large");
+        let body = fs::read_to_string(info)?;
+        let id = body
+            .lines()
+            .find_map(|s| s.trim().strip_prefix("id="))
+            .context("missing mod ID")?
+            .trim();
+        ensure!(
+            !id.is_empty()
+                && id.len() <= 128
+                && !id.contains([',', '{', '}', '=', '/', '\\'])
+                && !id.chars().any(char::is_control),
+            "invalid mod ID"
+        );
+        ensure!(
+            !id.eq_ignore_ascii_case("ZombieBuddy")
+                && !ids.iter().any(|s: &String| s.eq_ignore_ascii_case(id)),
+            "duplicate mod ID"
+        );
+        ids.push(id.to_owned());
         staged.push(dst);
     }
     let policy = ScanPolicy::default();
@@ -216,7 +246,7 @@ fn stage_mods(mods: &Path, inputs: &[String]) -> Result<()> {
         report.max_severity
     );
     ensure!(!report.should_block(&policy), "mod scan rejected launch");
-    Ok(())
+    Ok(ids)
 }
 
 fn snapshot(src: &Path, dst: &Path, depth: u8, limits: &mut (usize, u64)) -> Result<()> {
@@ -235,13 +265,13 @@ fn snapshot(src: &Path, dst: &Path, depth: u8, limits: &mut (usize, u64)) -> Res
                 limits,
             )?;
         } else {
-            let file = require_regular_file(&input, "mod file")?;
+            let file = open_regular(&input)?;
             let size = file.metadata()?.len();
             limits.1 = limits
                 .1
                 .checked_sub(size)
                 .context("mod snapshot exceeds 2 GiB")?;
-            let mut src = std::io::Read::take(fs::File::open(file)?, size + 1);
+            let mut src = std::io::Read::take(file, size + 1);
             let mut target = fs::File::create_new(out)?;
             ensure!(
                 std::io::copy(&mut src, &mut target)? == size,

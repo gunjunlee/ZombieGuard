@@ -8,13 +8,13 @@
 //! wall-clock budget all fail closed. Built-in rules are compiled from source;
 //! no rule cache or external rule files are loaded.
 
-use crate::integrity::sha256_bytes;
+use crate::integrity::{is_reparse_or_symlink, open_regular, sha256_bytes};
 use crate::policy::ScanPolicy;
 use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
-use std::fs::{File, Metadata};
+use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -28,7 +28,8 @@ const MAX_SCAN_TIME: Duration = Duration::from_secs(60);
 
 /// Media and map assets that are not code-bearing and are excluded from
 /// standalone target collection. They are still subject to symlink/reparse,
-/// non-regular, and directory traversal checks.
+/// non-regular, and directory traversal checks. `.bin` is intentionally not
+/// listed: binary mod data can carry arbitrary code and is always scanned.
 const IRRELEVANT_MEDIA_EXTENSIONS: &[&str] = &[
     "png",
     "jpg",
@@ -62,7 +63,6 @@ const IRRELEVANT_MEDIA_EXTENSIONS: &[&str] = &[
     "pack",
     "lotheader",
     "lotpack",
-    "bin",
     "tile",
     "lot",
 ];
@@ -126,12 +126,15 @@ pub struct ScanReport {
 }
 
 impl ScanReport {
-    pub fn should_block(&self, policy: &ScanPolicy) -> bool {
-        if policy.block_on == "none" {
-            return false;
-        }
-        let threshold = Severity::parse(&policy.block_on).unwrap_or(Severity::Critical);
-        self.findings.iter().any(|f| f.severity >= threshold)
+    /// Hard-block rejected targets and critical findings regardless of policy settings.
+    pub fn should_block(&self, _policy: &ScanPolicy) -> bool {
+        self.findings
+            .iter()
+            .any(|finding| finding.severity == Severity::Critical)
+            || self
+                .targets
+                .iter()
+                .any(|target| target.status == "rejected")
     }
 }
 
@@ -163,11 +166,7 @@ pub fn scan_paths(
     // Cache directories are accepted for API compatibility but never read or
     // written: rule caches are untrusted serialized data.
     let _ = cache_dir;
-    let (rules, rules_hash) = if policy.use_yara {
-        load_rules(None, None)?
-    } else {
-        (yara_x::Compiler::new().build(), String::new())
-    };
+    let (rules, rules_hash) = load_rules(None, None)?;
 
     let mut yara_scanner = yara_x::Scanner::new(&rules);
     let start = Instant::now();
@@ -329,6 +328,9 @@ fn collect_path(
         match std::fs::read_dir(path) {
             Ok(rd) => {
                 for entry in rd {
+                    if start.elapsed() > MAX_SCAN_TIME {
+                        bail!("mod scan exceeded time budget");
+                    }
                     match entry {
                         Ok(e) => entries.push(e.path()),
                         Err(e) => {
@@ -405,21 +407,6 @@ fn push_rejected(
     });
 }
 
-fn is_reparse_or_symlink(meta: &Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
-    }
-    false
-}
-
 fn is_irrelevant_media(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -442,17 +429,6 @@ fn is_native_library_name(lower: &str) -> bool {
     [".dll", ".so", ".dylib", ".jnilib", ".exe"]
         .iter()
         .any(|ext| lower.ends_with(ext))
-}
-
-fn open_nofollow(path: &Path) -> std::io::Result<File> {
-    let mut opts = std::fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW);
-    }
-    opts.open(path)
 }
 
 struct ScanOutcome {
@@ -484,14 +460,14 @@ fn scan_regular_file(
         findings: Vec::new(),
         hard_failed: false,
     };
-    let mut file = match open_nofollow(path) {
+    let mut file = match open_regular(path) {
         Ok(f) => f,
         Err(e) => {
             outcome.hard_failed = true;
             outcome.findings.push(critical_finding(
                 "unreadable-file",
                 &location,
-                format!("opening file failed: {e}"),
+                format!("opening file failed: {e:#}"),
             ));
             return Ok(outcome);
         }
@@ -538,14 +514,14 @@ fn scan_regular_file(
     }
 
     if is_archive_path(path) {
-        match sha256_seekable(&mut file) {
+        match sha256_seekable(&mut file, start) {
             Ok(hash) => outcome.sha256 = hash,
             Err(e) => {
                 outcome.hard_failed = true;
                 outcome.findings.push(critical_finding(
                     "unreadable-file",
                     &location,
-                    format!("hashing file failed: {e}"),
+                    format!("hashing file failed: {e:#}"),
                 ));
                 return Ok(outcome);
             }
@@ -562,7 +538,6 @@ fn scan_regular_file(
                 scan_archive(
                     &mut archive,
                     &location,
-                    policy,
                     yara_scanner,
                     &mut budget,
                     &mut outcome.findings,
@@ -608,7 +583,6 @@ fn scan_regular_file(
         scan_data(
             &location,
             &data,
-            policy,
             yara_scanner,
             &mut outcome.findings,
             &mut outcome.hard_failed,
@@ -638,7 +612,7 @@ fn read_bounded_file(
         match file.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => {
-                if data.len() as u64 + n as u64 > max {
+                if (data.len() as u64).saturating_add(n as u64) > max {
                     return Err(ReadBoundedError::TooLarge);
                 }
                 data.extend_from_slice(&buf[..n]);
@@ -649,11 +623,14 @@ fn read_bounded_file(
     Ok(data)
 }
 
-fn sha256_seekable(file: &mut File) -> std::io::Result<String> {
+fn sha256_seekable(file: &mut File, start: Instant) -> Result<String> {
     file.seek(SeekFrom::Start(0))?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
+        if start.elapsed() > MAX_SCAN_TIME {
+            bail!("mod scan exceeded time budget");
+        }
         let n = file.read(&mut buf)?;
         if n == 0 {
             break;
@@ -694,7 +671,6 @@ struct ArchiveBudget {
 fn scan_archive<R: Read + Seek>(
     archive: &mut zip::ZipArchive<R>,
     prefix: &str,
-    policy: &ScanPolicy,
     yara_scanner: &mut yara_x::Scanner<'_>,
     budget: &mut ArchiveBudget,
     findings: &mut Vec<Finding>,
@@ -849,15 +825,7 @@ fn scan_archive<R: Read + Seek>(
         }
         budget.total_uncompressed = budget.total_uncompressed.saturating_add(data.len() as u64);
 
-        scan_data(
-            &location,
-            &data,
-            policy,
-            yara_scanner,
-            findings,
-            hard_failed,
-            start,
-        )?;
+        scan_data(&location, &data, yara_scanner, findings, hard_failed, start)?;
 
         let lower = location.to_ascii_lowercase();
         if lower.ends_with(".jar") || lower.ends_with(".zip") {
@@ -876,7 +844,6 @@ fn scan_archive<R: Read + Seek>(
                     scan_archive(
                         &mut nested,
                         &nested_prefix,
-                        policy,
                         yara_scanner,
                         budget,
                         findings,
@@ -902,7 +869,6 @@ fn scan_archive<R: Read + Seek>(
 fn scan_data(
     location: &str,
     data: &[u8],
-    policy: &ScanPolicy,
     yara_scanner: &mut yara_x::Scanner<'_>,
     findings: &mut Vec<Finding>,
     hard_failed: &mut bool,
@@ -930,31 +896,29 @@ fn scan_data(
             message: "mod contains a native library".into(),
         });
     }
-    if policy.use_yara {
-        if start.elapsed() > MAX_SCAN_TIME {
-            bail!("mod scan exceeded time budget");
+    if start.elapsed() > MAX_SCAN_TIME {
+        bail!("mod scan exceeded time budget");
+    }
+    match yara_scanner.scan(data) {
+        Ok(results) => {
+            for rule in results.matching_rules() {
+                let id = rule.identifier();
+                let severity = yara_severity(id);
+                findings.push(Finding {
+                    severity,
+                    rule: format!("yara:{id}"),
+                    location: location.to_string(),
+                    message: format!("YARA-X rule {id} matched"),
+                });
+            }
         }
-        match yara_scanner.scan(data) {
-            Ok(results) => {
-                for rule in results.matching_rules() {
-                    let id = rule.identifier();
-                    let severity = yara_severity(id);
-                    findings.push(Finding {
-                        severity,
-                        rule: format!("yara:{id}"),
-                        location: location.to_string(),
-                        message: format!("YARA-X rule {id} matched"),
-                    });
-                }
-            }
-            Err(e) => {
-                *hard_failed = true;
-                findings.push(critical_finding(
-                    "yara-scan-error",
-                    location,
-                    format!("YARA-X scan failed: {e}"),
-                ));
-            }
+        Err(e) => {
+            *hard_failed = true;
+            findings.push(critical_finding(
+                "yara-scan-error",
+                location,
+                format!("YARA-X scan failed: {e}"),
+            ));
         }
     }
     Ok(())
@@ -1332,12 +1296,9 @@ mod tests {
     }
 
     #[test]
-    fn severity_threshold_blocks_configured_level() {
-        let mut p = ScanPolicy {
-            block_on: "high".into(),
-            ..Default::default()
-        };
-        let report = ScanReport {
+    fn should_block_hard_blocks_critical_and_rejected_only() {
+        let policy = ScanPolicy::default();
+        let mut report = ScanReport {
             schema: SCAN_SCHEMA.into(),
             scanner_version: "test".into(),
             yara_engine: "test".into(),
@@ -1352,10 +1313,22 @@ mod tests {
                 message: "x".into(),
             }],
         };
-        assert!(report.should_block(&p));
-        p.block_on = "critical".into();
-        assert!(!report.should_block(&p));
-        p.block_on = "none".into();
-        assert!(!report.should_block(&p));
+        assert!(!report.should_block(&policy));
+        report.findings.push(Finding {
+            severity: Severity::Critical,
+            rule: "critical".into(),
+            location: "x".into(),
+            message: "x".into(),
+        });
+        assert!(report.should_block(&policy));
+        report.findings.clear();
+        report.targets.push(TargetReport {
+            path: PathBuf::from("x"),
+            sha256: String::new(),
+            size: 0,
+            findings: vec![],
+            status: "rejected".into(),
+        });
+        assert!(report.should_block(&policy));
     }
 }
