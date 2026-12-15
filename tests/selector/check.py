@@ -21,6 +21,10 @@ def check(exe, home):
     local = home / "Zomboid/mods"
     mod(staged / "One", "ZGCheckSample", "First priority", "ZGCheckLoaded = true", r"require=\ZGCheckBase")
     mod(staged / "Two", "ZGCheckBase", "Test dependency", "ZGCheckDependency = true")
+    # B42 validates the real common/media path when a tile pack is activated on reload.
+    tiles = staged / "Two/common/media"
+    tiles.mkdir(parents=True)
+    (tiles / "tileGeometry.txt").write_text("tileGeometry\n{\n    VERSION = 2,\n}\n")
     mod(local / "Three", "ZGCheckSample", "Shadowed", 'error("wrong duplicate")')
     mod(local / "Four", "ZGCheckLocal", "Local", 'error("inactive mod ran")')
     town = local / "Four/common/media/maps/ZG Test Town"

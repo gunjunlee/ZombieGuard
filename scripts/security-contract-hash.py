@@ -87,6 +87,7 @@ PROTECTED = [
     "runtime/src/bin/szb-launch.rs",
     "runtime/src/bin/szb-launch/catalog.rs",
     "java/src/main/java/me/zed_0xff/zombie_buddy/ModCatalog.java",
+    "java/src/main/java/me/zed_0xff/zombie_buddy/patches/Patch_ZomboidFileSystem.java",
     "tests/selector/check.py",
     "tests/selector/driver/42/mod.info",
     "tests/selector/driver/42/media/lua/client/ZGSelectionTest.lua",
