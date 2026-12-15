@@ -40,6 +40,18 @@ class KnownAuthorsTest {
     }
 
     @Test
+    void duplicatePublisherRequiresIdenticalKeys() {
+        var authors = KnownAuthors.loadAuthors();
+        long id = 76561198033634624L;
+        var publisher = new SteamWorkshop.SteamID64(id);
+        var original = authors.get(publisher);
+        KnownAuthors.addPublisher(authors, id, "same", original.keys.getFirst());
+        assertSame(original, authors.get(publisher));
+        KnownAuthors.addPublisher(authors, id, "changed", "0".repeat(64));
+        assertFalse(authors.containsKey(publisher));
+    }
+
+    @Test
     void publishedIdentitiesDoNotAuthorizeUnsignedOrMismatchedInput() throws Exception {
         var authors = KnownAuthors.loadAuthors();
         var publisher = new SteamWorkshop.SteamID64(76561198033634624L);

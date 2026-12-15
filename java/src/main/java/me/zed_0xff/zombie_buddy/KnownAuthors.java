@@ -90,13 +90,15 @@ public final class KnownAuthors {
         return identities;
     }
 
-    private static void addPublisher(Map<SteamID64, AuthorEntry> identities, long id, String name, String key) {
+    static void addPublisher(Map<SteamID64, AuthorEntry> identities, long id, String name, String key) {
         var entry = new AuthorEntry();
         entry.id = new SteamID64(id);
         entry.name = name;
         entry.keys = List.of(key);
-        if (identities.putIfAbsent(entry.id, entry) != null) {
-            throw new IllegalStateException("Conflicting publisher identity " + id);
+        var existing = identities.putIfAbsent(entry.id, entry);
+        if (existing != null && !entry.keys.equals(existing.keys)) {
+            identities.remove(entry.id);
+            Logger.warn("Ignoring conflicting publisher identity " + id);
         }
     }
 

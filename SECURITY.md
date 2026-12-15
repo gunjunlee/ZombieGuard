@@ -13,8 +13,8 @@ The trusted host consists of the OS, launcher, companion probe, built agent, loc
 ## Limits
 
 - macOS uses a custom Seatbelt profile. Shell startup, the JVM, GUI services, shared memory and GPU access leave attack surface. Linux uses Bubblewrap. Windows uses ProcessContainer and needs PSEC. The denied-executable check covers a specific binary. No universal process, IPC, clipboard or screen-capture protection is claimed.
-- Native code, graphics drivers, denial of service, concurrent modification of parent directories by another host process and coverage of unusual file formats remain review areas. Only test fixtures have been exercised. No whole-system security guarantee is available.
-- Offline Workshop identity and ban metadata can be unknown. The signed authors snapshot is historical. Offline signatures do not establish current revocation status. No upstream updater or author service is contacted. No real saves, multiplayer or persistent approval store are enabled.
+- Native code, graphics drivers, denial of service, concurrent modification of parent directories by another host process and coverage of unusual file formats remain review areas. The licensed smoke test uses only a local Lua fixture. Third-party Workshop inputs have undergone [static inspection](tests/workshop/README.md) only. No whole-system security guarantee is available.
+- Offline Workshop identity and ban metadata can be unknown. The historical signed authors snapshot is extended by two reviewed offline publisher identities for Viewpoint and MooGL. These keys verify JAR signatures only. They grant no preload or author approvals and do not cover Lua or native files. Offline signatures do not establish current revocation status. No upstream updater or author service is contacted. No real saves, multiplayer or persistent approval store are enabled.
 
 ## Change control
 

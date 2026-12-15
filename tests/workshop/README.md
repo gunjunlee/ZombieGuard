@@ -18,14 +18,25 @@ The audit binds Ed25519 signatures to JAR hashes and recorded Workshop uploader 
 
 Viewpoint.jar SHA-256 is `912c196630a3d881f75aa393a211ee0b70637f5336aaa4cb023ca1338cddf3fa`. Its 41 Lua targets did not trigger these rules. Its JAR includes 6,304 class entries. Repeated MethodHandles references appear in compiler-generated code. The URL connection, process creation and dynamic class definition references merit independent review. Network denial, read-only game files and process restrictions can prevent features. No external mod was run, and no rendering, security certification or gameplay result is implied.
 
+## Java compatibility
+
+We checked direct ZombieBuddy symbol references in all 16 JARs against the fork. The current variants of Better FPS, LuaPerfMon, Exhume 41 and Better Workshop Upload had no missing direct symbols. Some legacy `-2x.jar` variants still reference removed APIs such as `Accessor`, `AdapterFactory` and old patch annotations. MooGL relies on the preload contract. Static checks cannot verify reflective calls or patch targets in the game.
+
+For the pinned Viewpoint JAR, the fork's own ZBS verifier accepted the expected publisher. Its production `ZB2Compat` visitor rewrote 161 of 6,304 classes in memory. A second pass over the rewritten classes made no further changes. String literals used by add-on discovery are outside the type remapping contract. Reproduce with JDK 25 and a locally built fork agent. Keep the mod off the classpath.
+
+```sh
+java -Xmx512m -cp java/build/jdk25/libs/ZombieBuddy.jar tests/workshop/ViewpointCompat.java \
+  "$RUNNER_TEMP/szb-workshop/items/steamapps/workshop/content/108600/3809306528/mods/Viewpoint/42/media/java/client/Viewpoint.jar"
+```
+
 ## Repeat
 
-Use OpenSSL 3+ and the locked Rust scanner on an isolated Linux runner. Supply a fresh absolute output directory. Only the fetch step uses Steam. The audit compares selected file hashes, counts and rule findings. It omits media excluded by the scanner. Differences require review. Never upload game assets, Workshop packages, raw logs or private paths.
+Use OpenSSL 3+ and the locked Rust scanner on an isolated Linux runner. Supply a fresh absolute output directory. The weekly job downloads the packages and checks live public metadata for all seven item IDs, uploader IDs, app, visibility and ban status. Omit `--live-publishers` for a fully offline audit of previously fetched files. The audit compares selected file hashes, counts and rule findings. It omits media excluded by the scanner. Differences require review. Never upload game assets, Workshop packages, raw logs or private paths.
 
 ```sh
 cargo build --locked --manifest-path runtime/Cargo.toml --bin szb-scan
 bash tests/workshop/fetch.sh "$RUNNER_TEMP/szb-workshop"
-python3 tests/workshop/audit.py "$RUNNER_TEMP/szb-workshop/items/steamapps/workshop/content/108600" --check
+python3 tests/workshop/audit.py "$RUNNER_TEMP/szb-workshop/items/steamapps/workshop/content/108600" --check --live-publishers
 ```
 
 The [Viewpoint initialization gate](../viewpoint/README.md) is separate and requires an authorized game installation and GPU.
