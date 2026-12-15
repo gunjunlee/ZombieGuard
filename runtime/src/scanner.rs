@@ -717,7 +717,18 @@ fn scan_archive<R: Read + Seek>(
                 continue;
             }
         };
-        let name = entry.name().to_string();
+        let name = match entry.name() {
+            Ok(name) => name.into_owned(),
+            Err(e) => {
+                *hard_failed = true;
+                findings.push(critical_finding(
+                    "invalid-entry",
+                    &format!("{prefix}!#{i}"),
+                    format!("cannot read archive entry name: {e}"),
+                ));
+                continue;
+            }
+        };
         let location = format!("{prefix}!{name}");
         if !archive_name_is_safe(&name) || entry.enclosed_name().is_none() {
             *hard_failed = true;
@@ -994,7 +1005,11 @@ fn analyze_class(bytes: &[u8]) -> Result<ClassSummary> {
             7 => entries.push(CpEntry::Class(r.u16()?)),
             8 => entries.push(CpEntry::String(r.u16()?)),
             9..=11 => entries.push(CpEntry::Ref(r.u16()?, r.u16()?)),
-            12 => entries.push(CpEntry::NameAndType(r.u16()?)),
+            12 => {
+                let name = r.u16()?;
+                let _descriptor = r.u16()?;
+                entries.push(CpEntry::NameAndType(name));
+            }
             15 => {
                 r.skip(3)?;
                 entries.push(CpEntry::Other);
@@ -1289,6 +1304,29 @@ mod tests {
         bytes.extend_from_slice(&1u16.to_be_bytes());
         let summary = analyze_class(&bytes).unwrap();
         assert!(summary.class_refs.contains("java/lang/ProcessBuilder"));
+    }
+
+    #[test]
+    fn name_and_type_consumes_both_indexes_before_a_method_ref() {
+        // JVM §4.4.6. The descriptor index is a separate u2.
+        let mut data = vec![0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 65, 0, 7];
+        for s in [
+            "java/lang/Runtime",
+            "exec",
+            "(Ljava/lang/String;)Ljava/lang/Process;",
+        ] {
+            data.extend_from_slice(&[1, 0, s.len() as u8]);
+            data.extend_from_slice(s.as_bytes());
+        }
+        data.extend_from_slice(&[7, 0, 1, 12, 0, 2, 0, 3, 10, 0, 4, 0, 5]);
+        let summary = analyze_class(&data).unwrap();
+        assert!(
+            summary
+                .method_refs
+                .contains(&("java/lang/Runtime".into(), "exec".into()))
+        );
+        data.truncate(data.len() - 6);
+        assert!(analyze_class(&data).is_err());
     }
 
     #[test]

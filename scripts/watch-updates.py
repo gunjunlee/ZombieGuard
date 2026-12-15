@@ -26,6 +26,7 @@ STATE_SCHEMA = "szb-maintenance-state/v1"
 DEPENDENCIES = {
     "mxc-sdk": {"ecosystem": "crates.io", "package": "mxc-sdk"},
     "yara-x": {"ecosystem": "crates.io", "package": "yara-x"},
+    "zip": {"ecosystem": "crates.io", "package": "zip"},
     "byte-buddy": {"ecosystem": "Maven", "package": "net.bytebuddy:byte-buddy"},
     "asm-tree": {"ecosystem": "Maven", "package": "org.ow2.asm:asm-tree"},
     "gson": {"ecosystem": "Maven", "package": "com.google.code.gson:gson"},
@@ -79,9 +80,12 @@ def latest_maven(group_path: str, artifact: str) -> str | None:
     return candidates[-1] if candidates else None
 
 
-def latest_crate(name: str) -> str | None:
+def latest_crate(name: str) -> str:
     data = fetch_json(f"https://crates.io/api/v1/crates/{name}")
-    return data.get("crate", {}).get("max_version")
+    version = data.get("crate", {}).get("max_version")
+    if not version:
+        raise ValueError(f"crate {name} missing max_version")
+    return version
 
 
 def latest_game_branches() -> dict[str, int]:
@@ -143,6 +147,13 @@ def current_versions(root: pathlib.Path = ROOT) -> dict:
         match = re.search(rf'^{re.escape(name)}\s*=\s*"=?([^"]+)"', cargo, re.M)
         return match.group(1) if match else None
 
+    def cargo_inline_version(name: str) -> str | None:
+        table = re.search(rf'^{re.escape(name)}\s*=\s*\{{([^}}]*)\}}', cargo, re.M)
+        if not table:
+            return None
+        version = re.search(r'\bversion\s*=\s*"([^"]+)"', table.group(1))
+        return version.group(1) if version else None
+
     def gradle_dep(group_artifact: str) -> str | None:
         match = re.search(rf"{re.escape(group_artifact)}:([0-9][^'\"\s]*)", gradle)
         return match.group(1) if match else None
@@ -150,6 +161,7 @@ def current_versions(root: pathlib.Path = ROOT) -> dict:
     return {
         "mxc-sdk": cargo_pin("mxc-sdk"),
         "yara-x": cargo_pin("yara-x"),
+        "zip": cargo_inline_version("zip"),
         "byte-buddy": gradle_dep("net.bytebuddy:byte-buddy"),
         "asm-tree": gradle_dep("org.ow2.asm:asm-tree"),
         "gson": gradle_dep("com.google.code.gson:gson"),
@@ -297,6 +309,7 @@ def collect(now: int, state_path: pathlib.Path = STATE) -> dict:
     probes = {
         "mxc-sdk": lambda: latest_crate("mxc-sdk"),
         "yara-x": lambda: latest_crate("yara-x"),
+        "zip": lambda: latest_crate("zip"),
         "byte-buddy": lambda: latest_maven("net/bytebuddy", "byte-buddy"),
         "asm-tree": lambda: latest_maven("org/ow2/asm", "asm-tree"),
         "gson": lambda: latest_maven("com/google/code/gson", "gson"),
@@ -304,12 +317,18 @@ def collect(now: int, state_path: pathlib.Path = STATE) -> dict:
     }
     for name, fn in probes.items():
         try:
-            latest_deps[name] = fn()
+            value = fn()
+            if not value:
+                raise ValueError("missing latest version")
+            latest_deps[name] = value
         except Exception as exc:
             errors.append(f"{name}: {exc}")
             latest_deps[name] = None
 
     current = current_versions()
+    for name in DEPENDENCIES:
+        if not current.get(name):
+            errors.append(f"{name}: missing direct version pin")
     outdated = []
     for name, cur in current.items():
         new = latest_deps.get(name)

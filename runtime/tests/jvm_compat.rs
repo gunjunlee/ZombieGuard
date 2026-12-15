@@ -11,6 +11,16 @@ use std::{net::TcpListener, path::Path};
 #[test]
 #[ignore = "requires explicit JDK fixtures"]
 fn jvm_compat_inside_mxc() -> Result<()> {
+    run_in_sandbox(false)
+}
+
+#[test]
+#[ignore = "requires explicit JDK fixtures"]
+fn jvm_compat_with_game_ui_policy() -> Result<()> {
+    run_in_sandbox(true)
+}
+
+fn run_in_sandbox(gui: bool) -> Result<()> {
     ensure!(std::env::var("SZB_TEST_MXC")? == "1");
     // setup-java may expose the trusted tool cache through a version symlink.
     let jdk = std::fs::canonicalize(std::env::var("SZB_TEST_JDK")?)?;
@@ -61,7 +71,7 @@ fn jvm_compat_inside_mxc() -> Result<()> {
             native,
         ],
         cwd: &home,
-        gui: false,
+        gui,
     };
     let req = sandbox::verified_jvm(probe, &opts, &access, &argv, Some(60_000))?;
     let result = v1::run(req, Default::default())?;

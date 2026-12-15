@@ -35,6 +35,10 @@ case "$OS" in
     PLATFORM_INC=win32
     LIB="$COMPAT_TMP/native_math.dll"
     CFLAGS="-shared -O2"
+    if [ "${RUNNER_ARCH:-}" = "ARM64" ]; then
+      CC=clang
+      CFLAGS="--target=aarch64-pc-windows-msvc -shared -O2"
+    fi
     ;;
   Darwin)
     CC="${CC:-cc}"
@@ -174,7 +178,7 @@ if [ "${SZB_TEST_MXC:-0}" = "1" ]; then
   export SZB_TEST_NATIVE_LIB="$LIB_FOR_JAVA"
   MANIFEST="$(native_path "$ROOT/runtime/Cargo.toml")"
   echo "== Running sandboxed JVM integration under MXC"
-  cargo test --locked --manifest-path "$MANIFEST" --test jvm_compat -- --ignored
+  cargo test --locked --manifest-path "$MANIFEST" --test jvm_compat -- --ignored --test-threads=1
 fi
 
 echo "ALL JAVA COMPAT TESTS PASSED"

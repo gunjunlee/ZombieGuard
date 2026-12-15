@@ -121,10 +121,9 @@ jobs:
           echo "### T1 result: PASS on ${{ matrix.os }}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          distribution: temurin
+          distribution: ${{ runner.os == 'Windows' && 'zulu' || 'temurin' }}
           java-version: "25"
-          # Exercise the x64 JVM and JNI ABI used by the Windows game under Arm emulation.
-          architecture: ${{ runner.os == 'macOS' && 'aarch64' || 'x64' }}
+          architecture: ${{ runner.arch == 'ARM64' && 'aarch64' || 'x64' }}
       - name: Run JVM, JNI and JIT under the verified sandbox
         shell: bash
         env:

@@ -40,10 +40,181 @@ class WatchUpdatesTests(unittest.TestCase):
         versions = wu.current_versions()
         self.assertEqual(versions["mxc-sdk"], "1.2.0")
         self.assertEqual(versions["yara-x"], "1.25.0")
+        self.assertEqual(versions["zip"], "9.9.0")
         self.assertEqual(versions["byte-buddy"], "1.18.14")
         self.assertEqual(versions["asm-tree"], "9.10.1")
         self.assertEqual(versions["gson"], "2.14.0")
         self.assertEqual(versions["bouncycastle"], "1.86")
+
+
+    def test_current_versions_reads_zip_inline_table_without_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "runtime").mkdir()
+            (root / "java").mkdir()
+            (root / "java" / "build.gradle").write_text("", encoding="utf-8")
+            (root / "runtime" / "Cargo.toml").write_text(
+                'mxc-sdk = "=1.2.0"\nyara-x = "=1.25.0"\n'
+                'zip = { default-features = false, version = "9.9.0" }\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(wu.current_versions(root)["zip"], "9.9.0")
+            (root / "runtime" / "Cargo.toml").write_text(
+                'zip = "9.9.0"\n', encoding="utf-8"
+            )
+            self.assertIsNone(wu.current_versions(root)["zip"])
+
+    def test_latest_crate_missing_version_raises(self):
+        with mock.patch.object(wu, "fetch_json", return_value={"crate": {}}):
+            with self.assertRaises(ValueError):
+                wu.latest_crate("zip")
+
+    def test_zip_is_monitored_for_latest_version_and_osv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            state = tmp_path / "state.json"
+            state.write_text(json.dumps(baseline_state()), encoding="utf-8")
+            out = tmp_path / "updates.json"
+            osv_calls = []
+
+            def crate_version(name):
+                return {"mxc-sdk": "1.2.0", "yara-x": "1.25.0", "zip": "9.10.0"}[name]
+
+            def osv(package, ecosystem, version):
+                osv_calls.append((package, ecosystem, version))
+                return []
+
+            patches = [
+                mock.patch.object(wu, "latest_game_branches", return_value={"pre-release": 27293603, "public": 27379912}),
+                mock.patch.object(
+                    wu,
+                    "workshop_updated",
+                    side_effect=lambda item_id: {"3809306528": 1797274661, "3854597699": 1797300974}[item_id],
+                ),
+                mock.patch.object(wu, "latest_crate", side_effect=crate_version),
+                mock.patch.object(wu, "latest_maven", return_value="1.0.0"),
+                mock.patch.object(wu, "osv_advisories", side_effect=osv),
+            ]
+            for p in patches:
+                p.start()
+            try:
+                code = wu.main(["--out", str(out), "--state", str(state)])
+            finally:
+                for p in patches:
+                    p.stop()
+            self.assertEqual(code, 0)
+            report = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(report["dependencies"]["current"]["zip"], "9.9.0")
+            self.assertEqual(report["dependencies"]["latest"]["zip"], "9.10.0")
+            self.assertIn(
+                {"name": "zip", "current": "9.9.0", "latest": "9.10.0"},
+                report["dependencies"]["outdated"],
+            )
+            self.assertIn(("zip", "crates.io", "9.9.0"), osv_calls)
+
+    def test_zip_lookup_failure_is_detected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            state = tmp_path / "state.json"
+            state.write_text(json.dumps(baseline_state()), encoding="utf-8")
+            out = tmp_path / "updates.json"
+            patches = self._mock_network()
+            patches[2] = mock.patch.object(
+                wu,
+                "latest_crate",
+                side_effect=lambda name: (_ for _ in ()).throw(RuntimeError("zip lookup failed"))
+                if name == "zip"
+                else "9.9.9",
+            )
+            for p in patches:
+                p.start()
+            try:
+                code = wu.main(["--out", str(out), "--state", str(state)])
+            finally:
+                for p in patches:
+                    p.stop()
+            self.assertEqual(code, 1)
+            report = json.loads(out.read_text(encoding="utf-8"))
+            self.assertIn("zip: zip lookup failed", report["errors"])
+            self.assertIsNone(report["dependencies"]["latest"]["zip"])
+
+    def test_zip_osv_failure_and_advisory_are_detected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            state = tmp_path / "state.json"
+            state.write_text(json.dumps(baseline_state()), encoding="utf-8")
+            out = tmp_path / "updates.json"
+            patches = self._mock_network()
+            patches[-1] = mock.patch.object(
+                wu,
+                "osv_advisories",
+                side_effect=lambda package, ecosystem, version: (_ for _ in ()).throw(
+                    RuntimeError("osv down")
+                )
+                if package == "zip"
+                else [],
+            )
+            for p in patches:
+                p.start()
+            try:
+                code = wu.main(["--out", str(out), "--state", str(state)])
+            finally:
+                for p in patches:
+                    p.stop()
+            self.assertEqual(code, 1)
+            report = json.loads(out.read_text(encoding="utf-8"))
+            self.assertIn("osv:zip: osv down", report["errors"])
+
+            patches = self._mock_network()
+            patches[-1] = mock.patch.object(
+                wu,
+                "osv_advisories",
+                side_effect=lambda package, ecosystem, version: [
+                    {"id": "GHSA-zip", "summary": "zip advisory", "aliases": []}
+                ]
+                if package == "zip"
+                else [],
+            )
+            for p in patches:
+                p.start()
+            try:
+                code = wu.main(["--out", str(out), "--state", str(state)])
+            finally:
+                for p in patches:
+                    p.stop()
+            self.assertEqual(code, 1)
+            report = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(
+                report["dependencies"]["advisories"],
+                [
+                    {
+                        "name": "zip",
+                        "version": "9.9.0",
+                        "vulns": [{"id": "GHSA-zip", "summary": "zip advisory", "aliases": []}],
+                    }
+                ],
+            )
+
+    def test_missing_direct_zip_pin_is_detected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            state = tmp_path / "state.json"
+            state.write_text(json.dumps(baseline_state()), encoding="utf-8")
+            out = tmp_path / "updates.json"
+            versions = wu.current_versions()
+            versions["zip"] = None
+            patches = self._mock_network()
+            patches.append(mock.patch.object(wu, "current_versions", return_value=versions))
+            for p in patches:
+                p.start()
+            try:
+                code = wu.main(["--out", str(out), "--state", str(state)])
+            finally:
+                for p in patches:
+                    p.stop()
+            self.assertEqual(code, 1)
+            report = json.loads(out.read_text(encoding="utf-8"))
+            self.assertIn("zip: missing direct version pin", report["errors"])
 
     def test_latest_maven_prefers_release_and_ignores_snapshots(self):
         xml = b"""<metadata><versioning><release>2.0.1</release><versions>
