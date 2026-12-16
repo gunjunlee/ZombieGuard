@@ -90,7 +90,7 @@ def check_world(exe):
         (profile / "options.ini").write_bytes(
             terms[0].strip() + b"\nfocusloss=false\nfullScreen=false\nwidth=1280\nheight=720\n")
         agent = home / "Test.jar"
-        make_test_agent(exe.parent, agent)
+        make_test_agent(HERE.parent, agent)
         previous = None
         for phase in ("new", "continue"):
             print("world", phase, flush=True)
@@ -147,4 +147,5 @@ if __name__ == "__main__":
     if len(sys.argv) != 1 or platform.system() not in BINARY:
         raise SystemExit("Run check_game.py in the extracted local test package.")
     print(platform.system(), platform.machine())
-    raise SystemExit(check(HERE.parent / BINARY[platform.system()]))
+    folder = HERE.parent.with_name("MacOS") if sys.platform == "darwin" else HERE.parent
+    raise SystemExit(check(folder / BINARY[platform.system()]))

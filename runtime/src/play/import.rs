@@ -1,8 +1,7 @@
 //! Copy selected local single-player worlds and preferences while the game is closed.
 use super::{Profile, backups::copy_tree, directory, read_ini};
-use crate::integrity::{open_regular, require_real_dir};
+use crate::integrity::{is_reparse_or_symlink, open_regular, require_real_dir};
 use anyhow::{Context, Result, ensure};
-use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -44,6 +43,7 @@ fn world_dir(source: &Path, selection: &str) -> Result<PathBuf> {
             "Rising" | "Outbreak" | "Apocalypse" | "Sandbox" | "Survivor" | "Builder" | "Challenge"
         ) && !name.is_empty()
             && !name.starts_with('.')
+            && !(cfg!(windows) && (name.contains(':') || name.ends_with([' ', '.'])))
             && !name.contains(['/', '\\'])
             && !name.chars().any(char::is_control),
         "invalid world"
@@ -114,11 +114,16 @@ fn tree_bytes(root: &Path, include: impl Fn(&Path) -> Result<bool>) -> Result<u6
     let mut dirs = vec![root.to_owned()];
     let mut bytes = 0u64;
     while let Some(dir) = dirs.pop() {
-        ensure!(fs::symlink_metadata(&dir)?.is_dir(), "invalid save folder");
+        let meta = fs::symlink_metadata(&dir)?;
+        ensure!(
+            meta.is_dir() && !is_reparse_or_symlink(&meta),
+            "invalid save folder"
+        );
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
             let path = entry.path();
             let meta = entry.metadata()?;
+            ensure!(!is_reparse_or_symlink(&meta), "linked save entry");
             if meta.is_dir() {
                 dirs.push(path);
             } else if include(path.strip_prefix(root)?)? {
@@ -143,7 +148,7 @@ impl Profile {
     ) -> Result<String> {
         ensure!(settings || !worlds.is_empty(), "nothing selected");
         let base = self.root.parent().unwrap();
-        let source = require_real_dir(&base.with_file_name("Zomboid"), "local game")?;
+        let source = require_real_dir(&self.storage.with_file_name("Zomboid"), "local game")?;
         let worlds = worlds
             .iter()
             .map(|w| world_dir(&source, w))
@@ -186,7 +191,7 @@ impl Profile {
         let undo = self.backup_with_progress(&mut |n| advance("backup", n))?;
         advance("finish", 0);
         ensure!(done == total, "save changed during import");
-        renameat_with(CWD, &self.root, CWD, fresh, RenameFlags::EXCHANGE)?;
+        self.replace_profile(&fresh)?;
         Ok(undo)
     }
 }
@@ -194,7 +199,6 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
 
     fn world(home: &Path) -> Result<std::path::PathBuf> {
         let path = home.join("Zomboid/Saves/Sandbox/내 월드");
@@ -252,6 +256,23 @@ mod tests {
     }
 
     #[test]
+    fn named_import_reads_the_original_home_and_restores_only_its_own_data() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let key = "a".repeat(32);
+        fs::create_dir_all(home.path().join(".zombieguard/profiles").join(&key))?;
+        let source = world(home.path())?;
+        let profile = Profile::scoped(home.path(), Some(&key), false)?;
+        let undo = profile.import(false, &["Sandbox/내 월드".to_string()])?;
+        let copy = profile.root.join("Saves/Sandbox/내 월드/players.db");
+        assert_eq!(fs::read(&copy)?, b"data");
+        profile.restore(&undo)?;
+        assert!(!copy.exists());
+        assert!(source.join("players.db").is_file());
+        assert!(!home.path().join(".zombieguard/profile").exists());
+        Ok(())
+    }
+
+    #[test]
     fn import_both_preserves_originals_and_is_reversible() -> Result<()> {
         let home = tempfile::tempdir()?;
         let p = Profile::at(home.path(), false)?;
@@ -298,9 +319,12 @@ mod tests {
         }
         let selected = ["Sandbox/내 월드".to_string()];
         let bad = original.join("extra.bin");
-        symlink(original.join("players.db"), &bad)?;
-        assert!(p.import(true, &selected).is_err());
-        fs::remove_file(&bad)?;
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(original.join("players.db"), &bad)?;
+            assert!(p.import(true, &selected).is_err());
+            fs::remove_file(&bad)?;
+        }
         fs::hard_link(original.join("players.db"), &bad)?;
         assert!(p.import(true, &selected).is_err());
         fs::remove_file(&bad)?;

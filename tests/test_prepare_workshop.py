@@ -35,7 +35,7 @@ if "+workshop_build_item" in argv:
 PNG = b"\x89PNG\r\n\x1a\nfixture"
 VERSION = "3.0.0-test"
 TITLE = "ZombieBuddy Test Title"
-DESCRIPTION = "ZombieBuddy by Andrey Zaikin (MIT) https://github.com/zed-0xff/ZombieBuddy"
+DESCRIPTION = "ZombieBuddy by Andrey Zaikin (MIT) GitHub zed-0xff/ZombieBuddy"
 UPSTREAM = "3619862853"
 
 FILES = {
@@ -62,7 +62,8 @@ FILES = {
     "java/build/jdk25/libs/ZombieBuddy.jar": b"fixture-agent-jar",
     "java/build/jdk25/libs/Other.jar": b"unlisted-jar",
     "workshop/title.txt": (TITLE + "\n").encode(),
-    "workshop/description.txt": (DESCRIPTION + "\n").encode(),
+    "workshop/description.ko.txt": ("한국어 " + DESCRIPTION + "\n").encode(),
+    "workshop/description.en.txt": (DESCRIPTION + "\n").encode(),
 }
 
 STAGED = {
@@ -121,9 +122,16 @@ class PrepareWorkshopTests(unittest.TestCase):
     def staged_root(self, root):
         return root / "build" / "workshop" / "Contents" / "mods" / "ZombieBuddy"
 
+    def test_descriptions_are_separate_and_versioned(self):
+        root = self.prepared()
+        for lang, body in (("ko", "한국어 " + DESCRIPTION), ("en", DESCRIPTION)):
+            result = self.run_cli(root, "workshop_meta.py", "--description", lang)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, f"ZombieGuard {VERSION}\n\n{body}\n")
+
     def test_no_staging_without_workshop_credit(self):
         root = self.make_root()
-        (root / "workshop/description.txt").write_text("ZombieBuddy", encoding="utf-8")
+        (root / "workshop/description.ko.txt").write_text("ZombieBuddy", encoding="utf-8")
         result = self.run_cli(root, "prepare_workshop.py")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Missing ZombieBuddy author", result.stderr)
@@ -164,7 +172,7 @@ class PrepareWorkshopTests(unittest.TestCase):
             values["previewfile"], str(root / "build" / "workshop" / "preview.png")
         )
         self.assertEqual(values["title"], TITLE)
-        self.assertEqual(values["description"], DESCRIPTION)
+        self.assertEqual(values["description"], f"ZombieGuard {VERSION}\n\n{DESCRIPTION}")
         self.assertEqual(values["changenote"], VERSION)
 
         check = self.run_cli(root, "workshop_meta.py", "--check")
@@ -211,7 +219,7 @@ class PrepareWorkshopTests(unittest.TestCase):
             values["previewfile"], str(root / "build" / "workshop" / "preview.png")
         )
         self.assertEqual(values["title"], TITLE)
-        self.assertEqual(values["description"], DESCRIPTION)
+        self.assertEqual(values["description"], f"ZombieGuard {VERSION}\n\n{DESCRIPTION}")
         self.assertEqual(values["changenote"], VERSION)
 
     def test_steam_assigned_vdf_id_is_not_overwritten_or_cleared(self):

@@ -29,11 +29,100 @@ public final class Launcher {
     final JButton play = button("", () -> { if (this.session == null) start(null); else stop(); });
     final JButton multiplayer = button(tr("멀티플레이", "Multiplayer"), this::join);
     final JButton mods = button("", this::chooseMods);
+    final JButton profiles = button("", this::chooseProfile);
     final JButton settings = button(tr("고급 옵션", "Advanced"), this::advanced);
     final JButton transfer = button(tr("세이브 가져오기", "Import saves"), this::chooseImport);
     Options options;
+    Profile profile;
     Process session;
     String lastServer = "";
+
+    record Profile(String id, String name) {
+        static final Profile DEFAULT = new Profile("", tr("기본", "Default"));
+        static final Path ROOT = CONFIG.resolveSibling("profiles");
+        static final Path ACTIVE = CONFIG.resolveSibling("active-profile");
+
+        Profile {
+            if ((!id.isEmpty() && !id.matches("[0-9a-f]{32}")) || name.isBlank()
+                    || !name.matches("[\\p{L}\\p{M}\\p{N} ._()+-]{1,32}"))
+                throw new IllegalArgumentException("Invalid profile");
+        }
+
+        boolean named() { return !id.isEmpty(); }
+        Path base() { return named() ? ROOT.resolve(id) : CONFIG.getParent(); }
+        Path config() { return base().resolve("launcher.properties"); }
+
+        static String read(Path path, int limit) throws IOException {
+            if (!Files.isRegularFile(path, NOFOLLOW_LINKS)) throw new IOException("Missing profile data");
+            try (var in = Files.newInputStream(path, NOFOLLOW_LINKS)) {
+                byte[] data = in.readNBytes(limit + 1);
+                if (data.length > limit) throw new IOException("Profile data too large");
+                return new String(data, StandardCharsets.UTF_8);
+            }
+        }
+
+        static Profile load(String id) throws IOException {
+            if (!id.matches("[0-9a-f]{32}") || !Files.isDirectory(ROOT, NOFOLLOW_LINKS)
+                    || !Files.isDirectory(ROOT.resolve(id), NOFOLLOW_LINKS))
+                throw new IOException("Invalid profile directory");
+            return new Profile(id, read(ROOT.resolve(id).resolve("name.txt"), 256));
+        }
+
+        static Profile active() throws IOException {
+            if (Files.notExists(ACTIVE, NOFOLLOW_LINKS)) return DEFAULT;
+            return load(read(ACTIVE, 32));
+        }
+
+        static List<Profile> all() throws IOException {
+            var items = new ArrayList<Profile>();
+            if (!Files.notExists(ROOT, NOFOLLOW_LINKS)) {
+                if (!Files.isDirectory(ROOT, NOFOLLOW_LINKS)) throw new IOException("Invalid profiles folder");
+                try (var paths = Files.newDirectoryStream(ROOT)) {
+                    for (var dir : paths) {
+                        if (Files.isDirectory(dir, NOFOLLOW_LINKS) && Files.isRegularFile(dir.resolve("name.txt"), NOFOLLOW_LINKS))
+                            items.add(load(dir.getFileName().toString()));
+                    }
+                }
+                items.sort(Comparator.comparing(Profile::name, String.CASE_INSENSITIVE_ORDER));
+            }
+            items.addFirst(DEFAULT);
+            return items;
+        }
+
+        static Profile create(String name) throws IOException {
+            var next = new Profile(UUID.randomUUID().toString().replace("-", ""), name.strip());
+            if (all().stream().anyMatch(p -> p.name.equalsIgnoreCase(next.name)))
+                throw new IllegalArgumentException("Duplicate profile name");
+            Files.createDirectories(ROOT);
+            Files.createDirectory(next.base());
+            return next;
+        }
+
+        Options options() throws IOException {
+            if (!named()) return Options.read(CONFIG);
+            if (!Files.isRegularFile(config(), NOFOLLOW_LINKS)) throw new IOException("Missing profile settings");
+            // The first line identifies the private copy. Source paths are labels for the picker only.
+            var lines = read(base().resolve("installed.txt"), 1 << 20).lines().toList();
+            if (lines.isEmpty() || !lines.getFirst().matches("mods-[a-zA-Z0-9]{16}"))
+                throw new IOException("Invalid installation");
+            return Options.read(config()).withMods(lines.stream().skip(1).map(Path::of).toList());
+        }
+
+        void select() throws IOException {
+            if (!named()) { Files.deleteIfExists(ACTIVE); return; }
+            Path tmp = Files.createTempFile(ACTIVE.getParent(), "profile-", ".tmp");
+            try {
+                Files.writeString(tmp, id);
+                Files.move(tmp, ACTIVE, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } finally { Files.deleteIfExists(tmp); }
+        }
+
+        ArrayList<String> command(String exe) {
+            var args = new ArrayList<>(List.of(exe));
+            if (named()) args.addAll(List.of("--profile", id));
+            return args;
+        }
+    }
 
     record Options(String version, int memory, List<Path> selected, boolean skipLauncher, boolean allowUnsignedMods) {
         Options {
@@ -78,12 +167,17 @@ public final class Launcher {
         }
 
         ProcessBuilder command(String exe, Path common, String server) throws IOException {
-            var args = new ArrayList<>(List.of(exe, server == null ? "play-ui" : "multiplayer-ui"));
+            return command(exe, common, server, Profile.DEFAULT);
+        }
+
+        ProcessBuilder command(String exe, Path common, String server, Profile profile) throws IOException {
+            var args = profile.command(exe);
+            args.add(server == null ? "play-ui" : "multiplayer-ui");
             if (allowUnsignedMods) args.add("--allow-unsigned-mods");
             args.add(Integer.toString(memory));
             args.add("auto");
             if (server != null) args.add(server);
-            for (Path path : selected) {
+            if (!profile.named()) for (Path path : selected) {
                 if (!Files.isDirectory(path, NOFOLLOW_LINKS)) throw new IOException("mod directory");
                 args.add(path.toString());
             }
@@ -299,13 +393,13 @@ public final class Launcher {
         menu.add(item);
     }
 
-    static boolean supportsImport() {
-        String os = System.getProperty("os.name");
-        return os.startsWith("Mac") || os.equals("Linux");
+    Launcher(String exe, Path library, String build, Options options, boolean steam) {
+        this(exe, library, build, options, steam, Profile.DEFAULT);
     }
 
-    Launcher(String exe, Path library, String build, Options options, boolean steam) {
+    Launcher(String exe, Path library, String build, Options options, boolean steam, Profile profile) {
         this.executable = exe;
+        this.profile = profile;
         this.steam = steam;
         this.common = library.resolve("common");
         this.workshop = library.resolve("workshop/content/108600");
@@ -320,11 +414,21 @@ public final class Launcher {
         var menu = new JPanel();
         menu.setOpaque(false);
         menu.setLayout(new BoxLayout(menu, BoxLayout.Y_AXIS));
-        menu.setBorder(new EmptyBorder(45,24,30,24));
+        menu.setBorder(new EmptyBorder(28,24,16,24));
         var title = artwork(36,63,297,165,198,110);
         title.setAlignmentX(.5f);
         menu.add(title);
-        menu.add(Box.createVerticalStrut(48));
+        menu.add(Box.createVerticalStrut(14));
+        var caption = label(tr("프로필", "PROFILE"), 12, GOLD);
+        caption.setAlignmentX(.5f);
+        menu.add(caption);
+        menuItem(menu, profiles, 0x7c,0x82,0x82,0x7c,0,0xfe,0x101,0x101,0x1ff);
+        profiles.setFont(new Font(Font.DIALOG, Font.BOLD, 15));
+        profiles.setIconTextGap(10);
+        profiles.setPreferredSize(new Dimension(220,40));
+        profiles.setMaximumSize(profiles.getPreferredSize());
+        profiles.setBorder(new EmptyBorder(8,10,8,8));
+        menu.add(Box.createVerticalStrut(10));
         play.setFont(new Font(Font.DIALOG, Font.BOLD, 21));
         play.setAlignmentX(.5f);
         play.setPreferredSize(new Dimension(220, 54));
@@ -333,7 +437,7 @@ public final class Launcher {
         menu.add(Box.createVerticalStrut(12));
         menuItem(menu, multiplayer, 0,0xcc,0xcc,0xcc,0,0x1de,0x1de,0x1de,0);
         menuItem(menu, mods, 0x1ef,0x129,0x129,0x1ef,0,0x1ef,0x129,0x129,0x1ef);
-        if (supportsImport()) menuItem(menu, transfer, 16,16,16,0x7c,0x38,16,0x101,0x101,0x1ff);
+        menuItem(menu, transfer, 16,16,16,0x7c,0x38,16,0x101,0x101,0x1ff);
         menuItem(menu, settings, 0x38,0xba,0x1ff,0xee,0x1c7,0xee,0x1ff,0xba,0x38);
         main.add(menu, BorderLayout.WEST);
         main.add(artwork(336,0,420,288,716,540));
@@ -351,6 +455,10 @@ public final class Launcher {
 
     void idle() {
         session = null;
+        profiles.setText(profile.name + "   ▾");
+        profiles.getAccessibleContext().setAccessibleName(tr("프로필 ", "Profile ") + profile.name);
+        profiles.setToolTipText(profile.name);
+        profiles.setEnabled(true);
         play.setText(tr("▶   실행", "▶   Play"));
         play.setForeground(INK);
         play.setBackground(GOLD);
@@ -365,11 +473,91 @@ public final class Launcher {
 
     void save(Options next) {
         try {
-            next.write(CONFIG);
+            (profile.named() ? next.withMods(List.of()) : next).write(profile.config());
             options = next;
             idle();
             showHome();
         } catch (IOException e) { error(tr("설정을 저장할 수 없습니다.", "Could not save settings.")); }
+    }
+
+    boolean install(Profile target, Collection<Path> paths) {
+        var command = new ArrayList<>(List.of("install-mods"));
+        for (Path path : paths) command.add(path.toString());
+        return runTask(frame, target, command);
+    }
+
+    void switchProfile(Profile next) {
+        try {
+            Options loaded = next.options();
+            next.select();
+            profile = next;
+            options = loaded;
+            lastServer = "";
+            idle();
+            showHome();
+        } catch (IOException | IllegalArgumentException e) {
+            error(tr("프로필을 열 수 없습니다.", "Could not open the profile."));
+        }
+    }
+
+    void createProfile(String name, Profile source) {
+        try {
+            Options from = source == null ? new Options("", DEFAULT_GB, List.of(), false, false) : source.options();
+            Profile next = Profile.create(name);
+            boolean ok = source != null && source.named()
+                    ? runTask(frame, next, List.of("copy-mods", source.id))
+                    : install(next, from.selected);
+            if (!ok) return;
+            // A clone starts without saves, unsigned-code permission or Steam auto-start.
+            new Options(from.version, from.memory, List.of(), false, false).write(next.config());
+            Files.writeString(next.base().resolve("name.txt"), next.name, StandardOpenOption.CREATE_NEW);
+            switchProfile(next);
+        } catch (IllegalArgumentException e) {
+            error(tr("중복되지 않는 이름을 1~32자로 입력하세요.", "Use a unique name of 1–32 letters, digits or spaces."));
+        } catch (IOException e) {
+            error(tr("프로필을 만들 수 없습니다.", "Could not create the profile."));
+        }
+    }
+
+    void chooseProfile() {
+        List<Profile> items;
+        try { items = Profile.all(); }
+        catch (IOException | IllegalArgumentException e) {
+            error(tr("프로필 목록을 읽을 수 없습니다.", "Could not read profiles."));
+            return;
+        }
+        var list = new JList<>(items.toArray(Profile[]::new));
+        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        list.setFixedCellHeight(46);
+        list.setBackground(PAPER);
+        list.setCellRenderer((view, item, index, selected, focus) -> {
+            var line = group(new BorderLayout());
+            line.setOpaque(true);
+            line.setBackground(selected ? INK : PAPER);
+            line.setBorder(new EmptyBorder(0,14,0,14));
+            line.add(label(item.name, 16, selected ? TEXT : PRINT));
+            if (item.equals(profile))
+                line.add(label(tr("사용 중", "Current"), 14, selected ? GOLD : RED), BorderLayout.EAST);
+            return line;
+        });
+        list.setSelectedValue(profile, true);
+        var body = group(new BorderLayout(0,14));
+        body.add(label(tr("프로필별로 모드, 실행 설정과 세이브를 따로 보관합니다.",
+                "Each profile has its own mods, launch settings and saves."),15,PRINT), BorderLayout.NORTH);
+        body.add(scroll(list));
+        var name = field("", 14);
+        name.getAccessibleContext().setAccessibleName(tr("새 프로필 이름","New profile name"));
+        var create = button(tr("새로 만들기", "Create"), () -> createProfile(name.getText(), null));
+        var clone = button(tr("선택한 프로필 복제", "Clone selected"), () -> createProfile(name.getText(), list.getSelectedValue()));
+        var bottom = Box.createVerticalBox();
+        bottom.add(row(label(tr("새 이름","New name"),14,PRINT), name, create, clone));
+        bottom.add(Box.createVerticalStrut(10));
+        bottom.add(row(label(tr("복제 시 모드와 게임 버전, 메모리 설정만 복사됩니다. 세이브는 비어 있습니다.",
+                "Clones copy installed mods, game version and memory. Saves start empty."),13,MUTE), Box.createHorizontalGlue()));
+        body.add(bottom, BorderLayout.SOUTH);
+        var select = primary(tr("프로필 전환", "Switch profile"), () -> switchProfile(list.getSelectedValue()));
+        page(tr("프로필", "Profiles"), null, body, actions(select));
+        list.ensureIndexIsVisible(list.getSelectedIndex());
     }
 
     static String steamOption(String path) {
@@ -572,17 +760,15 @@ public final class Launcher {
         panel.add(section("Steam"));
         panel.add(Box.createVerticalStrut(10));
         panel.add(row(skip, Box.createHorizontalGlue(), button(tr("Steam 연결","Connect Steam"), this::steamSetup)));
-        if (supportsImport()) {
-            panel.add(Box.createVerticalStrut(15));
-            panel.add(section(tr("월드와 설정", "Worlds and settings")));
-            panel.add(Box.createVerticalStrut(10));
-            panel.add(row(importSettings(),
-                    button(tr("지금 백업", "Back up now"), () -> saveData(frame,List.of("backup"))),
-                    button(tr("복원", "Restore"), this::chooseBackup), Box.createHorizontalGlue()));
-            panel.add(Box.createVerticalStrut(9));
-            panel.add(label(tr("설정을 가져오면 현재 상태를 백업하고 키 설정, 음량, 화면, 모드 옵션을 바꿉니다.",
-                    "Import backs up your data, then replaces controls, volume, display and mod options."),13,MUTE));
-        }
+        panel.add(Box.createVerticalStrut(15));
+        panel.add(section(tr("월드와 설정", "Worlds and settings")));
+        panel.add(Box.createVerticalStrut(10));
+        panel.add(row(importSettings(),
+                button(tr("지금 백업", "Back up now"), () -> saveData(frame,List.of("backup"))),
+                button(tr("복원", "Restore"), this::chooseBackup), Box.createHorizontalGlue()));
+        panel.add(Box.createVerticalStrut(9));
+        panel.add(label(tr("설정을 가져오면 현재 상태를 백업하고 키 설정, 음량, 화면, 모드 옵션을 바꿉니다.",
+                "Import backs up your data, then replaces controls, volume, display and mod options."),13,MUTE));
         for (var c : panel.getComponents()) {
             if (c instanceof JComponent child) {
                 child.setAlignmentX(0);
@@ -594,7 +780,15 @@ public final class Launcher {
             save(new Options(versions.index==0 ? "" : builds.get(versions.index),
                     memory.getValue(), options.selected, skip.isSelected(), unsigned.isSelected()));
         });
-        page(settings.getText(), link(tr("제작 정보", "Credits"), this::credits), panel, actions(apply));
+        var status = switch (System.getProperty("zombieguard.package", "")) {
+            case "matched" -> tr("창작마당 일치", "Workshop match");
+            case "local" -> tr("테스트용 앱", "Local build");
+            case "mismatch" -> tr("파일 불일치", "File mismatch");
+            default -> tr("확인 불가", "Unavailable");
+        };
+        var version = "ZombieGuard " + System.getProperty("zombieguard.version", "");
+        page(settings.getText(), row(label(version + "  ·  " + status, 14, PRINT),
+                link(tr("제작 정보", "Credits"), this::credits)), panel, actions(apply));
     }
 
     void credits() {
@@ -626,7 +820,7 @@ public final class Launcher {
 
     void chooseBackup() {
         List<Backup> items;
-        try { items = backups(CONFIG.resolveSibling("backups")); }
+        try { items = backups(profile.base().resolve("backups")); }
         catch (IOException | UncheckedIOException e) {
             error(tr("백업 폴더를 열 수 없습니다.", "Could not open the backup folder."));
             return;
@@ -863,7 +1057,7 @@ public final class Launcher {
         var count = label("", 14, MUTE);
         var submit = primary(tr("월드 가져오기", "Import worlds"), () -> {
             var args = new ArrayList<>(List.of("import", "worlds"));
-            for (var path : list.checked) args.add(path.toString());
+            for (var path : list.checked) args.add(path.toString().replace(File.separatorChar, '/'));
             saveData(frame, args);
         });
         list.changed = () -> {
@@ -920,9 +1114,16 @@ public final class Launcher {
     }
 
     void saveData(Component owner, List<String> args) {
+        runTask(owner, profile, args);
+    }
+
+    boolean runTask(Component owner, Profile target, List<String> args) {
+        boolean installing = args.getFirst().equals("install-mods") || args.getFirst().equals("copy-mods");
+        boolean[] completed = {false};
         var busy = dataDialog(owner, "ZombieGuard");
         busy.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
         var title = label(switch (args.getFirst()) {
+            case "install-mods", "copy-mods" -> tr("모드 복사 및 검사 중", "Copying and scanning mods");
             case "import" -> args.get(1).equals("settings") ? tr("설정 가져오는 중", "Importing settings") : tr("월드 가져오는 중", "Importing worlds");
             case "restore" -> tr("복원 중", "Restoring");
             default -> tr("백업 중", "Backing up");
@@ -949,7 +1150,7 @@ public final class Launcher {
             String result;
             boolean success = false;
             try {
-                var task = new ProcessBuilder(executable);
+                var task = new ProcessBuilder(target.command(executable));
                 task.command().addAll(args);
                 var child = task.redirectErrorStream(true).start();
                 StringBuilder output = new StringBuilder();
@@ -968,7 +1169,8 @@ public final class Launcher {
                 }
                 success = child.waitFor() == 0;
                 String reason = output.toString();
-                if (success)
+                if (installing) result = success ? "" : failure(reason, true);
+                else if (success)
                     result = switch (args.getFirst()) {
                         case "import" -> args.size() == 2 ? tr("설정을 가져왔습니다.", "Settings imported.")
                                 : tr("가져왔습니다. 게임의 불러오기에서 월드를 선택하세요.",
@@ -979,6 +1181,8 @@ public final class Launcher {
                 else if (reason.contains("profile in use")) result = tr("게임을 먼저 종료하세요.", "Quit the game first.");
                 else if (reason.contains("no local settings")) result = tr("기존 설정을 찾을 수 없습니다.", "No existing settings found.");
                 else if (reason.contains("unexpected world file")) result = tr("지원하지 않는 파일이 있어 가져오지 않았습니다.", "This world contains unsupported files. Nothing was imported.");
+                else if (reason.contains("profile rollback pending")) result = tr("파일을 사용하는 앱을 닫고 다시 시도하세요. 이전 데이터는 profile.previous에 있습니다.",
+                        "Close apps using these files and retry. Previous data is in profile.previous.");
                 else if (reason.contains("damaged backup")) result = tr("손상된 백업입니다. 다른 날짜를 선택하세요.", "Damaged backup. Choose another date.");
                 else result = tr("월드와 설정은 바뀌지 않았습니다. 남은 저장 공간과 파일을 확인하세요.",
                                  "Your data is unchanged. Check disk space and file permissions.");
@@ -989,6 +1193,8 @@ public final class Launcher {
             String message = result;
             boolean ok = success;
             SwingUtilities.invokeLater(() -> {
+                completed[0] = ok;
+                if (installing && ok) { busy.dispose(); return; }
                 bar.setIndeterminate(false);
                 bar.setVisible(ok);
                 if (ok) bar.setValue(100);
@@ -1013,6 +1219,7 @@ public final class Launcher {
             });
         });
         busy.setVisible(true);
+        return completed[0];
     }
 
     // Only enumerate folder names on request. No mod metadata, images or code on the host.
@@ -1097,13 +1304,22 @@ public final class Launcher {
             list.setSelectedIndex(0);
             list.ensureIndexIsVisible(0);
         });
-        var clear = link(tr("모드 선택 초기화","Clear mod selection"), () -> {
+        var clear = link(profile.named() ? tr("모두 제거","Remove all") : tr("모드 선택 초기화","Clear mod selection"), () -> {
+            if (profile.named()) {
+                if (confirm(tr("모드 제거","Remove mods"),
+                        tr("이 프로필에서 설치한 모드를 모두 제거할까요?", "Remove all mods installed in this profile?"),
+                        tr("세이브와 구독은 유지됩니다.", "Your saves and subscriptions will stay."),
+                        tr("모두 제거","Remove all")) && install(profile, List.of())) switchProfile(profile);
+                return;
+            }
             if (!confirm(tr("모드 선택 초기화", "Clear mod selection"),
                     tr("싱글과 멀티에서 켠 모드를 모두 끌까요?", "Turn off mods for solo and multiplayer?"),
                     tr("세이브와 구독은 유지됩니다.", "Your saves and subscriptions will stay."),
                     tr("모두 끄기", "Turn off all"))) return;
             try {
-                if (new ProcessBuilder(executable, "clear-mods").start().waitFor() != 0) throw new IOException();
+                var command = profile.command(executable);
+                command.add("clear-mods");
+                if (new ProcessBuilder(command).start().waitFor() != 0) throw new IOException();
                 save(options.withMods(List.of()));
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
@@ -1115,9 +1331,14 @@ public final class Launcher {
         var toolbar = row(label(tr("이름 또는 번호","Name or ID"),14,PRINT), search, matches, Box.createHorizontalGlue(), selected);
         body.add(toolbar, BorderLayout.NORTH);
         body.add(scroll(list));
-        body.add(label(tr("여기서 선택한 모드는 항상 켜집니다. 나머지는 게임 안에서 고르세요.",
+        body.add(label(profile.named() ? tr("선택한 모드와 필요한 의존성을 함께 설치하세요. 선택을 해제하면 이 프로필에서 제거됩니다.",
+                "Include dependencies. Unchecked mods are removed from this profile.") :
+                tr("여기서 선택한 모드는 항상 켜집니다. 나머지는 게임 안에서 고르세요.",
                 "Check mods to start with every time. You can choose the rest in the game."),14,MUTE), BorderLayout.SOUTH);
-        var apply = primary(tr("적용","Apply"), () -> save(options.withMods(List.copyOf(list.checked))));
+        var apply = primary(tr("적용","Apply"), () -> {
+            if (!profile.named()) save(options.withMods(List.copyOf(list.checked)));
+            else if (install(profile, list.checked)) switchProfile(profile);
+        });
         page(tr("모드","Mods"), row(add, clear), body, actions(apply,count));
         body.registerKeyboardAction(e -> { search.requestFocusInWindow(); search.selectAll(); },
                 KeyStroke.getKeyStroke(KeyEvent.VK_F, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()),
@@ -1154,6 +1375,7 @@ public final class Launcher {
     }
 
     void start(String server) {
+        profiles.setEnabled(false);
         play.setEnabled(false);
         multiplayer.setEnabled(false);
         settings.setEnabled(false);
@@ -1162,7 +1384,7 @@ public final class Launcher {
         play.setText(tr("시작 중…", "Starting…"));
         frame.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
         Thread.ofPlatform().start(() -> {
-            String problem = playGame(options, executable, common, server, steam, child -> {
+            String problem = playGame(profile, options, executable, common, server, steam, child -> {
                 SwingUtilities.invokeLater(() -> {
                     session = child;
                     play.setText(tr("강제 종료", "Force quit"));
@@ -1180,10 +1402,10 @@ public final class Launcher {
     }
 
     // Steam and the Play button share the same settings, approval and save path.
-    static String playGame(Options options, String exe, Path common, String server, boolean steam,
+    static String playGame(Profile profile, Options options, String exe, Path common, String server, boolean steam,
                            java.util.function.Consumer<Process> started) {
         try {
-            ProcessBuilder command = options.command(exe, common, server);
+            ProcessBuilder command = options.command(exe, common, server, profile);
             Process child = steam ? new SteamSession().start(command) : command.start();
             started.accept(child);
             byte[] detail;
@@ -1227,7 +1449,7 @@ public final class Launcher {
         if (reason.contains("game version"))
             return tr("고급 옵션에서 설치된 게임 버전을 다시 선택하세요.", "Choose an installed version in Advanced.");
         if (reason.contains("Workshop") || reason.contains("agent JAR"))
-            return tr("창작마당 다운로드를 마친 뒤 같은 버전의 앱을 사용하세요.", "Finish the Workshop download and use the matching app.");
+            return tr("Steam 다운로드가 끝나면 앱을 다시 여세요. 고급 옵션의 앱 버전과 창작마당 설명 첫 줄을 비교하세요.", "After Steam finishes downloading, reopen the app. Compare the version in Advanced with the first line of the Workshop description.");
         if (reason.contains("mod") || hasMods)
             return tr("모드 목록에서 누락된 모드를 빼거나 모드를 끄고 다시 실행하세요.", "Remove missing mods or clear the list and try again.");
         return tr("게임을 시작하지 못했습니다. 게임 설치와 앱 버전을 확인하세요.", "Could not start. Check your game installation and app version.");
@@ -1263,7 +1485,8 @@ public final class Launcher {
         if (!steam && args.length != 3) throw new IllegalArgumentException("Open ZombieGuard");
         String problem;
         try {
-            Options saved = Options.read(CONFIG);
+            Profile active = Profile.active();
+            Options saved = active.options();
             Path library = Path.of(args[1]);
             boolean direct = steam && saved.skipLauncher;
             // Steam Stop sends Quit to this process even if it has no window.
@@ -1272,10 +1495,10 @@ public final class Launcher {
                 Desktop.getDesktop().setQuitHandler((event, response) -> response.performQuit());
             }
             if (!direct) {
-                SwingUtilities.invokeLater(() -> new Launcher(args[0], library, args[2], saved, steam));
+                SwingUtilities.invokeLater(() -> new Launcher(args[0], library, args[2], saved, steam, active));
                 return;
             }
-            problem = playGame(saved, args[0], library.resolve("common"), null, true, child -> {});
+            problem = playGame(active, saved, args[0], library.resolve("common"), null, true, child -> {});
             if (problem == null) System.exit(0);
         } catch (IOException | IllegalArgumentException e) {
             problem = tr("앱 설정을 읽을 수 없습니다. 이 파일을 확인하세요.\n",

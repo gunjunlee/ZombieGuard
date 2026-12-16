@@ -1,0 +1,20 @@
+Play more safely with ZombieGuard. Multiplayer is not supported yet.
+
+ZombieGuard limits access to information outside the game to help protect you from malicious mods. It cannot eliminate every risk.
+
+Download the app · Search GitHub for gunjunlee/ZombieGuard-Releases and open Releases → Assets. If the list is empty, the app has not been released yet. A Workshop subscription alone is not enough to run ZombieGuard.
+
+1. Subscribe and wait for Steam to finish downloading.
+2. Download the ZIP for your operating system and CPU, along with its .zip.sha256 file. The version after ZombieGuard in the filename must match the first line of this description. Follow the instructions on the repository’s main page to verify the SHA-256 checksum, then extract the ZIP outside the game folder.
+   Open ZombieGuard.exe on Windows, ZombieGuard.app on Mac or ./ZombieGuard on Linux.
+   If you trust the source, the checksum matches and the only warning is about an unrecognized app, choose More info → Run anyway on Windows. On Mac, go to System Settings → Privacy & Security and choose Open Anyway only if it appears for ZombieGuard. Stop if the button is missing or you see a warning about damage or malware.
+3. In Advanced, check for “Workshop match”, then choose Connect Steam → Copy. If the files do not match, wait for Steam to finish downloading, reopen the app and check again.
+4. In Steam, open Project Zomboid → Properties → General → Launch Options. Save a copy of your current options, then replace them with the line you copied. Pressing Play in Steam will now open ZombieGuard.
+5. Select a profile and click Play. On Windows, Mac and Linux, use Import saves to copy existing worlds. You can import settings, back up your data and restore backups in Advanced.
+
+Choose your mods from the Mods menu on the game’s main screen. Your selection is saved for next time. Do not use the original ZombieBuddy alongside ZombieGuard. Only allow mods you trust. Unsigned Java mods are blocked by default. If needed, allow them in Advanced and approve each one individually.
+
+This is an unofficial project for Project Zomboid 42.23. The Indie Stone does not support Java mods. ZombieGuard contributors develop this project independently, building on ZombieBuddy by Andrey “Zed” Zaikin and contributors (MIT).
+
+https://steamcommunity.com/sharedfiles/filedetails/?id=3619862853
+Original source · GitHub · zed-0xff/ZombieBuddy · c404342fb616cf1227da3072d4167d90feef5e8d

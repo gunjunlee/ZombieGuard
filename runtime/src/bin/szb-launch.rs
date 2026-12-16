@@ -7,21 +7,19 @@ use secure_zombie_buddy::{
     integrity::{open_regular, require_real_dir, require_regular_file, sha256_bytes, sha256_file},
     multiplayer::Session,
     play::{self, Profile},
-    policy::ScanPolicy,
-    probe::prepare_fixtures,
-    sandbox::{self, GameAccess, jvm_path},
-    scanner::scan_paths,
+    sandbox::{self, GameAccess, jvm_path, scan::check_batch},
 };
 use serde::Deserialize;
 use std::{
     fs,
-    net::TcpListener,
     path::{Path, PathBuf},
     process::ExitCode,
 };
 
 #[path = "szb-launch/catalog.rs"]
 mod catalog;
+#[path = "szb-launch/installed.rs"]
+mod installed;
 
 const UPSTREAM_WORKSHOP_ID: u64 = 3619862853;
 const MAX_WORKSHOP_CONFIG_BYTES: u64 = 4096;
@@ -84,9 +82,36 @@ fn game_for_java(staging: &Path) -> Result<GameInstall> {
     Ok(game)
 }
 
+// This is a startup hint only. Play verifies the staged bytes again.
+fn package_status(root: &Path, config_path: &Path) -> Result<&'static str> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let (agent, config) = resolve_agent(root, config_path)?;
+    let mut input = open_regular(&agent)?.take(MAX_AGENT_BYTES + 1);
+    let mut hash = Sha256::new();
+    let size = std::io::copy(&mut input, &mut hash)?;
+    if size > MAX_AGENT_BYTES || hex::encode(hash.finalize()) != config.agent_sha256() {
+        return Ok("mismatch");
+    }
+    Ok(match config {
+        PackageConfig::Workshop { .. } => "matched",
+        PackageConfig::Local { .. } => "local",
+    })
+}
+
+fn package_file(exe: &Path, name: &str) -> PathBuf {
+    if cfg!(target_os = "macos")
+        && let Some(bin) = exe.parent()
+        && bin.ends_with("Contents/MacOS")
+    {
+        return bin.with_file_name("Resources").join(name);
+    }
+    exe.with_file_name(name)
+}
+
 fn launcher(steam: bool) -> Result<u8> {
     let exe = std::env::current_exe()?;
-    let ui = require_regular_file(&exe.with_file_name("launcher-ui.jar"), "launcher UI")?;
+    let ui = require_regular_file(&package_file(&exe, "launcher-ui.jar"), "launcher UI")?;
     let expected =
         option_env!("SZB_UI_SHA256").context("Build the GUI with scripts/build-launcher.sh")?;
     ensure!(sha256_file(&ui)? == expected, "launcher UI hash mismatch");
@@ -96,12 +121,17 @@ fn launcher(steam: bool) -> Result<u8> {
     let game = game_for_java(&temp.path().canonicalize()?)?;
     #[cfg(not(windows))]
     let game = discover_game()?;
+    let status =
+        package_status(&game.root, &package_file(&exe, "workshop.json")).unwrap_or("unavailable");
+    let version = include_str!("../../../java/VERSION").trim();
     // The trusted desktop process has no game or Workshop classes on its classpath.
     let mut cmd = std::process::Command::new(jvm_path(&game.java)?);
     cmd.current_dir(ui.parent().context("missing UI directory")?)
         .args([
             "-Xmx192m",
             "-Dapple.awt.application.name=ZombieGuard",
+            &format!("-Dzombieguard.version={version}"),
+            &format!("-Dzombieguard.package={status}"),
             "-jar",
         ])
         .arg(jvm_path(&ui)?)
@@ -157,17 +187,16 @@ fn parse_args(args: &[String]) -> Result<(&str, &[String], bool)> {
     match mode {
         // Steam appends the original game command. Never run it or import its flags.
         "steam" => return Ok((mode, &[], false)),
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
         "backup" if inputs.is_empty() => {}
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
         "restore" if inputs.len() == 1 && plain_inputs() => {}
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
         "import"
             if matches!(
                 inputs.first().map(String::as_str),
                 Some("settings" | "worlds")
             ) && plain_inputs() => {}
         "ready" | "discover" | "probe" | "clear-mods" if inputs.is_empty() => {}
+        "install-mods" if plain_inputs() => {}
+        "copy-mods" if inputs.len() == 1 && plain_inputs() => {}
         "run" | "smoke" if !inputs.is_empty() && plain_inputs() => {}
         "test" if inputs.len() == 2 && plain_inputs() => {}
         "play" | "play-smoke" if plain_inputs() => {}
@@ -186,12 +215,46 @@ fn launch(args: &[String]) -> Result<u8> {
     if args.is_empty() {
         return launcher(false);
     }
+    let (key, args) = match args {
+        [flag, key, rest @ ..] if flag == "--profile" => (Some(key.as_str()), rest),
+        _ => (None, args),
+    };
     let (mode, inputs, allow_unsigned) = parse_args(args)?;
+    if key.is_some() {
+        ensure!(
+            matches!(
+                mode,
+                "install-mods"
+                    | "copy-mods"
+                    | "clear-mods"
+                    | "backup"
+                    | "restore"
+                    | "import"
+                    | "play"
+                    | "play-ui"
+                    | "multiplayer"
+                    | "multiplayer-ui"
+                    | "run"
+            ),
+            "unsupported profile action"
+        );
+    }
     if mode == "steam" {
         return launcher(true);
     }
-    if mode == "clear-mods" {
-        Profile::open(false)?.clear_mods()?;
+    if matches!(mode, "install-mods" | "copy-mods" | "clear-mods") {
+        ensure!(
+            key.is_some() || mode == "clear-mods",
+            "choose a profile first"
+        );
+        let profile = Profile::open_for(key, false)?;
+        if key.is_some() {
+            let from = (mode == "copy-mods").then(|| inputs[0].as_str());
+            installed::install(&profile, inputs, from)?;
+        }
+        if mode == "clear-mods" {
+            profile.clear_mods()?;
+        }
         return Ok(0);
     }
     // Start watching before staging mods. A cancelled launch must not start a game later.
@@ -200,9 +263,8 @@ fn launch(args: &[String]) -> Result<u8> {
             let _ = std::io::Read::read(&mut std::io::stdin(), &mut [0u8]);
         })
     });
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
     if matches!(mode, "backup" | "restore" | "import") {
-        let profile = Profile::open(false)?;
+        let profile = Profile::open_for(key, false)?;
         let id = match mode {
             "restore" => profile.restore(&inputs[0])?,
             "import" => profile.import_with_progress(
@@ -230,25 +292,13 @@ fn launch(args: &[String]) -> Result<u8> {
     let probe = std::env::current_exe()?
         .with_file_name(format!("szb-probe{}", std::env::consts::EXE_SUFFIX));
     let probe = require_regular_file(&probe, "companion sandbox probe")?;
-    let temp = tempfile::Builder::new().prefix("ZombieBuddy-").tempdir()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o700))?;
-    }
-    let base = temp.path().canonicalize()?;
-    let mut opts = prepare_fixtures(
-        &base.join("fixtures"),
-        &base.join("secret"),
-        &base.join("protected"),
-    )?;
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    opts.network_target = Some(listener.local_addr()?);
+    let workspace = sandbox::Workspace::new()?;
+    let opts = &workspace.opts;
     let staging = opts.root.join("readonly");
     if mode == "ready" {
         let game = game_for_java(&staging)?;
         let exe = std::env::current_exe()?;
-        let (agent, config) = resolve_agent(&game.root, &exe.with_file_name("workshop.json"))?;
+        let (agent, config) = resolve_agent(&game.root, &package_file(&exe, "workshop.json"))?;
         install_agent(&staging, &agent, Some(config.agent_sha256()))?;
         let access = GameAccess {
             java: &game.java,
@@ -258,14 +308,14 @@ fn launch(args: &[String]) -> Result<u8> {
             profile: None,
             session: None,
         };
-        let mut request = sandbox::request(&probe, &opts, Some(&access))?;
+        let mut request = sandbox::request(&probe, opts, Some(&access))?;
         let hash = sha256_bytes(format!("{request:?}").as_bytes());
         sandbox::verify(&mut request, &hash)?;
         println!("ready");
         return Ok(0);
     }
     let mut request = if mode == "probe" {
-        sandbox::request(&probe, &opts, None)?
+        sandbox::request(&probe, opts, None)?
     } else {
         let game = game_for_java(&staging)?;
         let multiplayer = matches!(mode, "multiplayer" | "multiplayer-ui");
@@ -275,7 +325,7 @@ fn launch(args: &[String]) -> Result<u8> {
         let run_mode = multiplayer || matches!(mode, "run" | "play" | "play-ui");
         let (agent, expected_hash) = if packaged {
             let exe = std::env::current_exe()?;
-            let (agent, config) = resolve_agent(&game.root, &exe.with_file_name("workshop.json"))?;
+            let (agent, config) = resolve_agent(&game.root, &package_file(&exe, "workshop.json"))?;
             (agent, Some(config.agent_sha256().to_owned()))
         } else {
             (
@@ -306,7 +356,7 @@ fn launch(args: &[String]) -> Result<u8> {
         };
         let mut classpath = vec![PathBuf::from(jvm_path(&game.main_jar)?)];
         let mut profile = None;
-        let mut catalog = catalog::Catalog::default();
+        let mut catalog = catalog::Catalog::new(check_batch);
         let zomboid = home.join("Zomboid");
         let main = if mode == "test" {
             let suite = require_real_dir(Path::new(&inputs[1]), "test suite")?;
@@ -324,15 +374,29 @@ fn launch(args: &[String]) -> Result<u8> {
             ));
             "PatchedSuite"
         } else {
-            let mod_inputs = if packaged { inputs } else { &inputs[1..] };
+            let mut mod_inputs = if packaged { inputs } else { &inputs[1..] };
+            let installed_paths;
+            if key.is_some() {
+                ensure!(
+                    mod_inputs.is_empty(),
+                    "unexpected external mods for named profile"
+                );
+                let store = Profile::open_for(key, multiplayer)?;
+                installed_paths = installed::paths(&store)?;
+                mod_inputs = &installed_paths;
+                profile = Some(store);
+            }
             let mut ids = stage_mods(&staging.join("mods"), mod_inputs, &mut catalog.budget)?;
             fs::create_dir(&zomboid)?;
             if run_mode {
-                let store = Profile::open(multiplayer).context("cannot open play profile")?;
+                let store = match profile.take() {
+                    Some(store) => store,
+                    None => Profile::open(multiplayer).context("cannot open play profile")?,
+                };
                 store
                     .attach(&zomboid)
                     .context("cannot restore play profile")?;
-                if stop.is_some() {
+                if stop.is_some() && key.is_none() {
                     let user = std::env::home_dir().context("user home unavailable")?;
                     catalog.discover(
                         &user,
@@ -394,7 +458,7 @@ fn launch(args: &[String]) -> Result<u8> {
             session: session.as_ref(),
         };
         let timeout = if run_mode { None } else { Some(120_000) };
-        let req = sandbox::verified_jvm(&probe, &opts, &game_access, &argv, timeout)?;
+        let req = sandbox::verified_jvm(&probe, opts, &game_access, &argv, timeout)?;
         let interactive = stop.is_some();
         let start = || run(req, mode, stop, &mut catalog, &opts.root);
         #[cfg(target_os = "macos")]
@@ -406,7 +470,7 @@ fn launch(args: &[String]) -> Result<u8> {
         if code == 0
             && let Some(store) = profile
         {
-            if interactive {
+            if interactive && key.is_none() {
                 store.save_active_mods(&zomboid, |id| catalog.loaded(id))?;
             }
             store
@@ -663,13 +727,16 @@ fn free_bytes(path: &Path) -> Result<u64> {
 
 // Only a frozen, read-only snapshot of explicitly selected mods enters the sandbox.
 fn stage_mods(mods: &Path, inputs: &[String], limits: &mut ModBudget) -> Result<Vec<String>> {
+    if inputs.is_empty() {
+        return Ok(Vec::new());
+    }
     limits.check_space(mods)?;
     let mut ids = Vec::new();
-    let mut staged = Vec::new();
+    let batch = tempfile::tempdir_in(mods)?;
     for input in inputs {
         let src = require_real_dir(Path::new(input), "mod directory")?;
         ensure!(!mods.starts_with(&src), "invalid mod root");
-        let dst = mods.join(src.file_name().context("mod name")?);
+        let dst = batch.path().join(src.file_name().context("mod name")?);
         snapshot(&src, &dst, 0, limits)?;
         let id = catalog::mod_id(&dst)?;
         ensure!(
@@ -677,25 +744,19 @@ fn stage_mods(mods: &Path, inputs: &[String], limits: &mut ModBudget) -> Result<
             "duplicate mod ID"
         );
         ids.push(id);
-        staged.push(dst);
     }
-    scan_mods(&staged)?;
+    check_batch(batch.path())?;
+    publish_batch(batch.path(), mods)?;
     Ok(ids)
 }
 
-fn scan_mods(staged: &[PathBuf]) -> Result<()> {
-    if staged.is_empty() {
-        return Ok(());
+fn publish_batch(batch: &Path, mods: &Path) -> Result<()> {
+    for item in fs::read_dir(batch)? {
+        let item = item?;
+        let dest = mods.join(item.file_name());
+        ensure!(!dest.try_exists()?, "reserved mod folder name");
+        fs::rename(item.path(), dest)?;
     }
-    let policy = ScanPolicy::default();
-    let report = scan_paths(staged, &policy, None)?;
-    eprintln!(
-        "Scanned {} files, {} findings, max severity {:?}",
-        report.targets.len(),
-        report.findings.len(),
-        report.max_severity
-    );
-    ensure!(!report.should_block(&policy), "mod scan rejected launch");
     Ok(())
 }
 
@@ -1120,9 +1181,12 @@ mod tests {
         )
         .unwrap();
         let (agent, config) = resolve_agent(&root, &config_path).unwrap();
+        assert_eq!(package_status(&root, &config_path).unwrap(), "matched");
         let staging = tmp.path().join("staging");
         fs::create_dir(&staging).unwrap();
         let jar = install_agent(&staging, &agent, Some(config.agent_sha256())).unwrap();
+        fs::write(&agent, b"changed").unwrap();
+        assert_eq!(package_status(&root, &config_path).unwrap(), "mismatch");
         assert!(jar.is_file());
         assert!(
             staging
@@ -1153,10 +1217,11 @@ mod tests {
             format!(r#"{{"local":true,"agent_sha256":"{hash}"}}"#),
         )
         .unwrap();
-        assert!(resolve_agent(&root, &config_path).is_err());
+        assert!(package_status(&root, &config_path).is_err());
         fs::write(dev.join("ZombieBuddy.jar"), bytes).unwrap();
         let (agent, config) = resolve_agent(&root, &config_path).unwrap();
         assert_eq!(agent, dev.join("ZombieBuddy.jar").canonicalize().unwrap());
+        assert_eq!(package_status(&root, &config_path).unwrap(), "local");
         let staging = tmp.path().join("local-staging");
         fs::create_dir(&staging).unwrap();
         install_agent(&staging, &agent, Some(config.agent_sha256())).unwrap();

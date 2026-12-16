@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package the locally built launcher for the current platform (no publishing)."""
+"""Package the native launcher. Mac distribution builds submit the signed app to Apple for notarization."""
 
 from __future__ import annotations
 
@@ -142,6 +142,54 @@ def info_plist(version: str) -> bytes:
     )
 
 
+def developer_id() -> str:
+    identities = subprocess.check_output(["security", "find-identity", "-v", "-p", "codesigning"], text=True)
+    matches = re.findall(r'\b([A-Fa-f0-9]{40}) "Developer ID Application:', identities)
+    if len(matches) != 1:
+        raise PackageError("Expected exactly one valid Developer ID Application identity in Keychain")
+    return matches[0]
+
+
+def finish_mac(archive: Path, local: bool) -> None:
+    def run(*args):
+        subprocess.run(list(args), check=True)
+
+    if not local:
+        run(sys.executable, ROOT / "scripts/security-contract-hash.py", "--check")
+    folder = archive.parent / "sign"
+    app = folder / MACOS_APP
+    run("ditto", "-x", "-k", archive, folder)
+    signing = ["--sign", "-"] if local else ["--timestamp", "--sign", developer_id()]
+    for target in (app / "Contents/MacOS/szb-probe", app / "Contents/MacOS/szb-scan", app):
+        run("codesign", "--force", "--options", "runtime", *signing, target)
+    run("codesign", "--verify", "--deep", "--strict", app)
+    # A valid signature alone does not guarantee a working hardened scanner.
+    sample = archive.parent / "check.lua"
+    sample.write_text("return true\n", encoding="ascii")
+    subprocess.run([app / "Contents/MacOS/szb-scan", sample], check=True, stdout=subprocess.DEVNULL)
+    pack = ["ditto", "-c", "-k", "--keepParent", "--norsrc", app]
+    if not local:
+        submission = folder / "submission.zip"
+        run(*pack, submission)
+        result = subprocess.run(
+            ["xcrun", "notarytool", "submit", submission, "--keychain-profile", "ZombieGuard",
+             "--wait", "--output-format", "json"], check=True, stdout=subprocess.PIPE, text=True)
+        report = json.loads(result.stdout)
+        if report["status"] != "Accepted":
+            raise PackageError(f"Apple notarization {report['status']}: {report['id']}")
+        print(f"Apple notarization accepted: {report['id']}")
+        run("xcrun", "stapler", "staple", app)
+    archive.unlink()
+    run(*pack, archive)
+    verify = archive.parent / "verify"
+    run("ditto", "-x", "-k", archive, verify)
+    final = verify / MACOS_APP
+    run("codesign", "--verify", "--deep", "--strict", final)
+    if not local:
+        run("xcrun", "stapler", "validate", final)
+        run("spctl", "--assess", "--type", "execute", "--verbose", final)
+
+
 def package(
     root: Path = ROOT,
     system: str | None = None,
@@ -156,7 +204,10 @@ def package(
     exe = ".exe" if plat == "windows" else ""
 
     binaries = []
-    for stem in ("szb-launch", "szb-probe", "szb-scan"):
+    names = ["szb-launch", "szb-probe", "szb-scan"]
+    if plat == "windows":
+        names.append("szb-scan-worker")
+    for stem in names:
         path = regular_file(root / "runtime" / "target" / "release" / (stem + exe), f"release binary {stem}{exe}")
         if path.stat().st_size == 0:
             raise PackageError(f"release binary is empty: {path.name}")
@@ -204,28 +255,35 @@ def package(
         workshop = {"publishedfileid": item_id, "agent_sha256": agent_sha256}
     workshop_bytes = (json.dumps(workshop, separators=(",", ":")) + "\n").encode("utf-8")
 
-    prefix = f"{MACOS_APP}/Contents/MacOS" if plat == "macos" else stem
+    binaries_dir = f"{MACOS_APP}/Contents/MacOS" if plat == "macos" else stem
+    prefix = f"{MACOS_APP}/Contents/Resources" if plat == "macos" else stem
     out_dir.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        if plat == "macos":
-            add_bytes(zf, f"{MACOS_APP}/Contents/Info.plist", info_plist(version))
-            add_bytes(zf, f"{MACOS_APP}/Contents/Resources/ZombieGuard.icns", mac_icon(root))
-        for path in binaries:
-            name = "ZombieGuard" + exe if plat != "macos" and path == binaries[0] else path.name
-            add_file(zf, path, f"{prefix}/{name}", executable=True)
-        add_file(zf, ui_jar, f"{prefix}/launcher-ui.jar")
-        if local:
-            add_file(zf, staged_jar, f"{prefix}/ZombieBuddy.jar")
-            add_file(zf, click, f"{prefix}/checks/world/LoadingClick.class")
-            for path in checks:
-                add_file(zf, path, f"{prefix}/checks/{path.relative_to(root / 'tests').as_posix()}")
-        for path in docs:
-            add_file(zf, path, f"{prefix}/{path.relative_to(root).as_posix()}")
-        add_bytes(zf, f"{prefix}/THIRD_PARTY.txt", notices)
-        add_bytes(zf, f"{prefix}/workshop.json", workshop_bytes)
+    with tempfile.TemporaryDirectory(dir=out_dir) as work:
+        archive = Path(work) / zip_path.name
+        checksum = Path(work) / sha_path.name
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            if plat == "macos":
+                add_bytes(zf, f"{MACOS_APP}/Contents/Info.plist", info_plist(version))
+                add_bytes(zf, f"{MACOS_APP}/Contents/Resources/ZombieGuard.icns", mac_icon(root))
+            for path in binaries:
+                name = "ZombieGuard" + exe if plat != "macos" and path == binaries[0] else path.name
+                add_file(zf, path, f"{binaries_dir}/{name}", executable=True)
+            add_file(zf, ui_jar, f"{prefix}/launcher-ui.jar")
+            if local:
+                add_file(zf, staged_jar, f"{prefix}/ZombieBuddy.jar")
+                add_file(zf, click, f"{prefix}/checks/world/LoadingClick.class")
+                for path in checks:
+                    add_file(zf, path, f"{prefix}/checks/{path.relative_to(root / 'tests').as_posix()}")
+            for path in docs:
+                add_file(zf, path, f"{prefix}/{path.relative_to(root).as_posix()}")
+            add_bytes(zf, f"{prefix}/THIRD_PARTY.txt", notices)
+            add_bytes(zf, f"{prefix}/workshop.json", workshop_bytes)
 
-    digest = sha256_file(zip_path)
-    sha_path.write_text(f"{digest}  {zip_path.name}\n", encoding="ascii")
+        if plat == "macos":
+            finish_mac(archive, local)
+        checksum.write_text(f"{sha256_file(archive)}  {archive.name}\n", encoding="ascii")
+        archive.replace(zip_path)
+        checksum.replace(sha_path)
     return zip_path, sha_path
 
 
@@ -241,7 +299,8 @@ def check_local(archive: Path, checksum: Path) -> int:
         if sys.platform != "win32":
             for name in ("szb-launch" if sys.platform == "darwin" else "ZombieGuard", "szb-probe", "szb-scan"):
                 (folder / name).chmod(0o700)
-        return subprocess.run([sys.executable, "-I", folder / "checks/check_game.py"]).returncode
+        resources = folder.with_name("Resources") if sys.platform == "darwin" else folder
+        return subprocess.run([sys.executable, "-I", resources / "checks/check_game.py"]).returncode
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -255,7 +314,7 @@ def main(argv: list[str] | None = None) -> int:
         print(zip_path.relative_to(ROOT).as_posix(), flush=True)
         print(sha_path.relative_to(ROOT).as_posix(), flush=True)
         return check_local(zip_path, sha_path) if args.test else 0
-    except (PackageError, OSError, zipfile.BadZipFile) as exc:
+    except (PackageError, OSError, zipfile.BadZipFile, subprocess.CalledProcessError, json.JSONDecodeError) as exc:
         print(f"package_launcher: {exc}", file=sys.stderr)
         return 1
 

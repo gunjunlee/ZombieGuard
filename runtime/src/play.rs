@@ -5,9 +5,7 @@ use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod backups;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod import;
 
 const SHARED: &[&str] = &["Lua", "mod_storage", "joypads", "Sandbox Presets"];
@@ -22,6 +20,7 @@ const SETTINGS: &[&str] = &[
 const MAX_INI: u64 = 1024 * 1024;
 
 pub struct Profile {
+    storage: PathBuf,
     root: PathBuf,
     worlds: PathBuf,
     _lock: File,
@@ -43,17 +42,75 @@ fn directory(path: &Path) -> Result<PathBuf> {
     require_real_dir(path, "ZombieGuard profile")
 }
 
+fn check_links(file: &File) -> Result<()> {
+    #[cfg(unix)]
+    let links = {
+        use std::os::unix::fs::MetadataExt;
+        file.metadata()?.nlink()
+    };
+    #[cfg(windows)]
+    let links = {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: file owns the live handle and info is writable for this call.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        info.nNumberOfLinks
+    };
+    ensure!(links == 1, "linked profile file");
+    Ok(())
+}
+
+// Windows has no directory exchange. Keep the original outside the temporary
+// tree until the replacement is in place. The caller holds play.lock.
+#[cfg(any(windows, test))]
+fn staged_swap(live: &Path, fresh: &Path) -> Result<()> {
+    let old = live.with_file_name("profile.previous");
+    fs::rename(live, &old)?;
+    if let Err(error) = fs::rename(fresh, live) {
+        fs::rename(&old, live).context("profile rollback pending")?;
+        return Err(error.into());
+    }
+    // Let the staging directory clean up. If busy, recover on the next open.
+    let _ = fs::rename(old, fresh);
+    Ok(())
+}
+
+#[cfg(any(windows, test))]
+fn recover_swap(live: &Path) -> Result<()> {
+    let old = live.with_file_name("profile.previous");
+    match fs::symlink_metadata(&old) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        result => result?,
+    };
+    require_real_dir(&old, "previous profile")?;
+    match fs::symlink_metadata(live) {
+        Err(e) if e.kind() == ErrorKind::NotFound => fs::rename(old, live)?,
+        result => {
+            result?;
+            require_real_dir(live, "current profile")?;
+            // The new profile was committed. Preserve the interrupted copy.
+            let recovered = tempfile::Builder::new()
+                .prefix("recovered-")
+                .tempdir_in(live.parent().unwrap())?;
+            fs::rename(old, recovered.path().join("profile"))?;
+            let _ = recovered.keep();
+        }
+    }
+    Ok(())
+}
+
 fn read_ini(path: &Path) -> Result<Option<Vec<u8>>> {
     match fs::symlink_metadata(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         result => result?,
     };
     let file = open_regular(path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        ensure!(file.metadata()?.nlink() == 1, "linked settings");
-    }
+    check_links(&file)?;
     let mut data = Vec::new();
     file.take(MAX_INI + 1).read_to_end(&mut data)?;
     ensure!(data.len() as u64 <= MAX_INI, "oversized game settings");
@@ -62,14 +119,44 @@ fn read_ini(path: &Path) -> Result<Option<Vec<u8>>> {
 
 impl Profile {
     pub fn open(multiplayer: bool) -> Result<Self> {
-        let home = std::env::home_dir().context("user home unavailable")?;
-        Self::at(&home, multiplayer)
+        Self::open_for(None, multiplayer)
     }
 
+    #[cfg(test)]
     fn at(home: &Path, multiplayer: bool) -> Result<Self> {
+        Self::scoped(home, None, multiplayer)
+    }
+
+    pub fn open_for(id: Option<&str>, multiplayer: bool) -> Result<Self> {
+        let home = std::env::home_dir().context("user home unavailable")?;
+        Self::scoped(&home, id, multiplayer)
+    }
+
+    // Display names are never paths. A missing or linked profile cannot become the default.
+    fn named(base: &Path, id: &str) -> Result<PathBuf> {
+        ensure!(
+            id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+            "invalid profile ID"
+        );
+        let profiles = require_real_dir(&base.join("profiles"), "profiles")?;
+        require_real_dir(&profiles.join(id), "named profile")
+    }
+
+    pub fn base(&self) -> &Path {
+        self.root.parent().unwrap()
+    }
+
+    pub fn storage(&self) -> &Path {
+        &self.storage
+    }
+
+    pub fn sibling(&self, id: &str) -> Result<PathBuf> {
+        Self::named(&self.storage, id)
+    }
+
+    fn scoped(home: &Path, id: Option<&str>, multiplayer: bool) -> Result<Self> {
         ensure!(home.is_absolute(), "invalid user home");
         let base = directory(&home.join(".zombieguard"))?;
-        let root = directory(&base.join("profile"))?;
         let path = base.join("play.lock");
         let lock = match File::create_new(&path) {
             Ok(lock) => lock,
@@ -77,6 +164,13 @@ impl Profile {
             Err(e) => return Err(e.into()),
         };
         lock.try_lock().context("profile in use")?;
+        let root = match id {
+            Some(key) => Self::named(&base, key)?.join("profile"),
+            None => base.join("profile"),
+        };
+        #[cfg(windows)]
+        recover_swap(&root)?;
+        let root = directory(&root)?;
         let worlds = if multiplayer {
             directory(&root.join("multiplayer"))?
         } else {
@@ -87,6 +181,7 @@ impl Profile {
             writable.push(directory(&root.join(name))?);
         }
         Ok(Self {
+            storage: base,
             root,
             worlds,
             _lock: lock,
@@ -221,6 +316,63 @@ pub fn set_display(path: &Path, display: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staged_swap_recovers_interrupted_moves() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let live = tmp.path().join("profile");
+        let old = tmp.path().join("profile.previous");
+        let fresh = tmp.path().join("fresh");
+        fs::create_dir(&live)?;
+        fs::write(live.join("save"), "old")?;
+        assert!(staged_swap(&live, &fresh).is_err());
+        assert_eq!(fs::read_to_string(live.join("save"))?, "old");
+        fs::rename(&live, &old)?;
+        recover_swap(&live)?;
+        assert_eq!(fs::read_to_string(live.join("save"))?, "old");
+        fs::create_dir(&fresh)?;
+        fs::write(fresh.join("save"), "new")?;
+        staged_swap(&live, &fresh)?;
+        assert_eq!(fs::read_to_string(live.join("save"))?, "new");
+        fs::create_dir(&old)?;
+        recover_swap(&live)?;
+        assert!(!old.exists());
+        assert_eq!(fs::read_to_string(live.join("save"))?, "new");
+        Ok(())
+    }
+
+    #[test]
+    fn named_profiles_split_worlds_settings_and_backups() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path().canonicalize()?;
+        let keys = ["a".repeat(32), "b".repeat(32)];
+        for key in &keys {
+            fs::create_dir_all(home.join(".zombieguard/profiles").join(key))?;
+        }
+        let open = |i: usize, multi| Profile::scoped(&home, Some(&keys[i]), multi);
+        let first = open(0, false)?;
+        fs::write(first.worlds.join("Saves/one"), "first")?;
+        fs::write(first.root.join("Lua/config"), "private")?;
+        fs::write(first.root.join("active-mods.txt"), "One")?;
+        assert!(open(1, false).is_err());
+        let id = first.backup()?;
+        drop(first);
+        let online = open(0, true)?;
+        assert!(!online.worlds.join("Saves/one").exists());
+        assert!(online.root.join("Lua/config").exists());
+        drop(online);
+        let second = open(1, false)?;
+        assert!(!second.root.join("Lua/config").exists());
+        assert!(!second.worlds.join("Saves/one").exists());
+        assert!(second.active_mods()?.is_empty());
+        assert!(second.restore(&id).is_err());
+        drop(second);
+        assert_eq!(open(0, false)?.active_mods()?, ["One"]);
+        for bad in ["", "..", "a/b", "default", &"A".repeat(32), &"c".repeat(32)] {
+            assert!(Profile::scoped(&home, Some(bad), false).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn mod_selection_is_scoped_and_reset_preserves_data() -> Result<()> {
