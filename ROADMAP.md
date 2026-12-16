@@ -1,5 +1,9 @@
 # Verification and remaining work
 
+## One-command Mac deployment · 2026-12-16
+
+macOS 26.5.2 (25F84) arm64, Apple M4 Pro, Metal 4, PZ 42.23.0 (bda9fe80f6), Steam build 27379912, bundled JVM 25.0.5.1 and Temurin 25.0.5.1. The local `./deploy --check` passed package verification, probe, ready, smoke, rendering, new world and Continue. Python passed 103 tests with zero skipped or aborted. Owner-reviewed contract verification passed for 114 files. Staging validated 12 files for Workshop item 3857007411. The local subscription was absent. No live publication or Apple submission was attempted.
+
 ## Automatic macOS signing and notarization · 2026-12-16
 
 Based on `10a0285`, macOS 26.5.2 (25F84) arm64, Apple M4 Pro, Metal 4, PZ 42.23.0 (bda9fe80f6), Steam build 27379912, bundled JVM 25.0.5.1 and Temurin 25.0.5.1. Moving the JARs and data to Resources resolved the nested code signing failure. The hardened scanner initially exited with CODESIGNING Invalid Page in Wasmtime. The Mac build now uses YARA-X's Pulley interpreter and no JIT entitlement. A signed scanner smoke test runs during packaging.

@@ -2,6 +2,19 @@
 
 싱글플레이 저장과 멀티플레이 직접 접속을 확인하는 비공개 테스트용입니다. [사용자 설명서](PLAY.md)와 [플랫폼별 결과](../ROADMAP.md)를 먼저 확인하세요. 구독자는 SteamCMD나 개발 도구를 설치할 필요가 없습니다.
 
+## Mac에서 한 번에 배포하기
+
+저장소 루트에서 `./deploy`를 실행하세요. 게시 없이 빌드와 게임 테스트만 하려면 `./deploy --check`를 실행하세요.
+
+- 대상은 [기존 창작마당 항목 3857007411](https://steamcommunity.com/sharedfiles/filedetails/?id=3857007411)과 [공개 앱 저장소](https://github.com/gunjunlee/ZombieGuard-Releases/releases)입니다. 새 항목을 만들지 않습니다. 처음 설정할 때 Steam 로그인 이름을 입력하세요. 구독 폴더가 없으면 항목 페이지가 열립니다. Steam 다운로드가 끝난 뒤 Enter를 누르세요.
+- GitHub CLI 로그인, 유효한 Developer ID Application 인증서와 Xcode가 필요합니다. Apple 공증용 키체인 프로필이 없으면 `notarytool`이 등록 절차를 시작합니다. 프로필 이름은 `ZombieGuard`입니다. Steam 비밀번호와 Steam Guard 코드는 SteamCMD에만 입력하세요.
+- JDK 25와 게임 설치를 확인하고 로컬 게임 테스트를 마친 뒤 Mac 앱에 서명하고 공증합니다. 현재 버전이 이미 공개됐다면 새 버전 번호를 물어보고 `java/VERSION`을 갱신합니다.
+- 마지막에 표시되는 버전과 ZIP 목록을 확인하세요. **y를 입력하면 Steam 항목을 갱신하고 구독본 검증 후 앱을 공개합니다.** Steam 항목의 공개 범위는 유지됩니다. 기존 GitHub 초안이 있으면 같은 파일로 검증과 공개만 재개합니다. Steam 업로드가 실패했다면 Steam 상태를 먼저 확인하세요.
+- 다른 플랫폼도 함께 올리려면 같은 JAR와 버전으로 검증한 Windows·Linux ZIP과 `.zip.sha256` 파일을 미리 `build/launcher/`에 넣으세요. Mac에서 다른 OS용 바이너리를 빌드하지 않습니다. 창작마당의 한국어 설명은 아래 언어별 안내에 따라 등록합니다.
+- 기본 설치 위치가 다르면 `JAVA_HOME`, `STEAMAPPS`, `STEAMCMD`, `STEAM_USER`를 지정하세요. 경로와 계정명은 이 Mac의 `~/.config/zombieguard/deploy.json`에 저장합니다. 비밀번호는 저장하지 않습니다.
+
+아래는 단계별 수동 절차입니다. 기존 항목을 업데이트할 때는 2단계의 최초 생성 명령을 실행하지 마세요.
+
 ## 1. 테스트용 앱 만들기
 
 저장소 루트에서 실행합니다. JDK 25, Rust 1.95, C 컴파일러, Python 3.10 이상과 정품 Build 42.23이 필요합니다. 아래는 Mac 기본 Steam 경로 기준입니다. 픽셀 그림을 수정한 경우 먼저 `python3 scripts/draw_preview.py`를 실행합니다. `JAVA_HOME`은 설치한 JDK 25를 가리켜야 합니다.

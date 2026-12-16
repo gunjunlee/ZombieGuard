@@ -43,6 +43,7 @@ PROTECTED = [
     "scripts/prepare_workshop.py",
     "scripts/upload_workshop.py",
     "scripts/release.py",
+    "deploy",
     "scripts/workshop_audit.py",
     "scripts/workshop_meta.py",
     "tests/LauncherTest.java",
@@ -63,6 +64,7 @@ PROTECTED = [
     "tests/test_play_local.py",
     "tests/test_prepare_workshop.py",
     "tests/test_release.py",
+    "tests/test_deploy.py",
     "tests/test_workshop_audit.py",
     "tests/workshop/fetch.sh",
     "tests/workshop/ViewpointCompat.java",
@@ -89,6 +91,9 @@ PROTECTED = [
     "runtime/src/bin/szb-launch.rs",
     "runtime/src/bin/szb-launch/catalog.rs",
     "runtime/src/bin/szb-launch/installed.rs",
+    "runtime/src/bin/szb-launch/environment.rs",
+    "runtime/src/sandbox/installer.rs",
+    *(p.relative_to(ROOT).as_posix() for p in sorted((ROOT / "tests/toys").glob("*/*")) if p.is_file()),
     "java/src/main/java/me/zed_0xff/zombie_buddy/ModCatalog.java",
     "java/src/main/java/me/zed_0xff/zombie_buddy/patches/Patch_ZomboidFileSystem.java",
     "tests/selector/check.py",
@@ -144,7 +149,7 @@ def main() -> int:
         h, rel = line.split("  ", 1)
         expected[rel] = h
     actual = current()
-    problems = []
+    problems = [f"missing protected path: {path}" for path in sorted(expected.keys() - actual.keys())]
     for rel in PROTECTED:
         if rel not in expected:
             problems.append(f"missing from manifest: {rel}")
@@ -157,7 +162,7 @@ def main() -> int:
         for p in problems:
             print(" - " + p, file=sys.stderr)
         print(
-            "\nIf this change is intentional, a code owner must review it and run:\n"
+            "\nAfter reviewing the diff and testing intentional changes, refresh locally with:\n"
             "  python3 scripts/security-contract-hash.py --write\n",
             file=sys.stderr,
         )
