@@ -136,6 +136,18 @@ public final class LauncherTest {
             equal(Files.readAllLines(dir.resolve("ZombieGuard.args")),
                     List.of("play-ui", "--allow-unsigned-mods", "4", "auto", mod.toString()), "Steam keeps settings");
 
+            String id = "a".repeat(32);
+            Path profile = Files.createDirectories(config.resolveSibling("profiles").resolve(id));
+            Files.writeString(profile.resolve("name.txt"), "시점 + 최적화");
+            Files.writeString(profile.resolve("installed.txt"), "mods-0123456789abcdef\n" + dir.resolve("offline") + "\n");
+            new Launcher.Options("", 9, List.of(), true, false).write(profile.resolve("launcher.properties"));
+            Path active = config.resolveSibling("active-profile");
+            Files.writeString(active, id);
+            check(launch.start().waitFor() == 0, "named Steam profile");
+            equal(Files.readAllLines(dir.resolve("ZombieGuard.args")),
+                    List.of("--profile", id, "play-ui", "9", "auto"), "Steam uses only the active installation");
+            Files.delete(active);
+
             // The Steam process must stay alive through the game's shutdown.
             Files.writeString(exe, """
                     #!/bin/sh

@@ -1,5 +1,49 @@
 # Verification and remaining work
 
+## Automatic macOS signing and notarization · 2026-12-16
+
+Based on `10a0285`, macOS 26.5.2 (25F84) arm64, Apple M4 Pro, Metal 4, PZ 42.23.0 (bda9fe80f6), Steam build 27379912, bundled JVM 25.0.5.1 and Temurin 25.0.5.1. Moving the JARs and data to Resources resolved the nested code signing failure. The hardened scanner initially exited with CODESIGNING Invalid Page in Wasmtime. The Mac build now uses YARA-X's Pulley interpreter and no JIT entitlement. A signed scanner smoke test runs during packaging.
+
+The ad hoc local build passed strict signature checks after ZIP extraction, checksum verification, scanner, probe, ready, ZBSpec smoke, rendering, temporary world creation and Continue. Packaged selector passed enable, dependency toggle, disable and persistence across three launches. Its test driver triggered a High scanner finding on each launch. Python passed 95, Rust passed 79 with one ignored UDP helper exercised via its parent. Both sandboxed JVM checks ran explicitly. Desktop, JNI, Metal and visible window tests passed. Java passed 262 with 8 aborted, 0 skipped and 0 failed. ZBSpec passed 3/3. Windows x64 and ARM64 cross-checks passed.
+
+Apple acceptance and rejection were simulated. A Developer ID Application identity is available. The ZombieGuard notary profile is missing, Workshop ID is zero, and contract verification and the --test wrapper stopped for owner review of 20 changed entries and 5 additions. The baseline remains unchanged. Developer ID signing, Apple submission, stapling, Gatekeeper acceptance, first launch from a browser download and live publishing remain unverified.
+
+## Coordinated release and first launch instructions · 2026-12-16
+
+Same macOS 26.5.2 (25F84) arm64 M4 Pro environment as below. Python passed 92 tests with no skips or aborts. Synthetic macOS arm64, Linux x86_64 and Windows x86_64 subscription ZIPs passed release validation. The existing local macOS test app had ad hoc executable signatures and failed strict bundle verification. No signing or notarization was performed. Real first launch from a browser download remains untested.
+
+The public distribution repository contains instructions only. No Steam upload or GitHub release was attempted. The item ID remains zero. Contract verification requires owner review of 16 changed entries and five additions, including previous work.
+
+## Windows profile transfers and app version · 2026-12-16
+
+Based on `10a0285`, macOS 26.5.2 (25F84) arm64, Apple M4 Pro, Metal 4, PZ 42.23.0 (bda9fe80f6), Steam build 27379912, bundled JVM 25.0.5.1 and Temurin 25.0.5.1. Windows x86_64 and aarch64 MSVC targets passed all-target cargo check and Clippy from macOS. No Windows binary ran here. Native Windows checks still need to verify NTFS junction rejection, locked files, interruption recovery and launcher transfers with Korean paths.
+
+Disposable fixtures passed separate world and settings import, backup, cross-profile rejection, restore, undo, staged replacement failure and recovery. Workshop and local package status tests passed. Python passed 87 tests. Rust passed 79 with one ignored UDP helper run by its parent and two separately run JVM tests. All 13 probe checks, desktop, sandboxed JVM, JNI, Metal and onscreen checks passed. Java passed 262 with 8 aborted, 0 skipped and 0 failed. ZBSpec passed 3/3 with existing sysctl, asset and vanilla Lua warnings.
+
+Contract verification and packaged testing stopped for owner review of 16 changed entries and 3 additions including earlier work. No baseline change. Packaged UI and selector, world creation and Continue, licensed Windows and Linux play, live Workshop, Steam launch options, public downloads and multiplayer remain untested on this revision.
+
+## Independent profiles · 2026-12-16
+
+Local working tree based on `10a0285`, macOS 26.5.2 (25F84) arm64, Apple M4 Pro, Metal 4, PZ 42.23.0 (bda9fe80f6), Steam build 27379912, bundled JVM 25.0.5.1 and Temurin 25.0.5.1. The desktop launcher created, installed, switched and cloned named profiles with the debug runtime under a disposable home. A simulated Steam command used the selected settings. The synthetic sandboxed JVM verified separate saves and options, failed installation rollback, source removal, removal from a single profile and exclusion of an unrelated local mod. Rust tests also covered import, backup, restore and separate multiplayer worlds.
+
+Three licensed debug launches used the locally built agent and temporary profiles. Two small Lua fixtures set distinct markers. A render driver recorded A, B and A+B respectively at 90 frames on the terms screen after the source folders were removed. The reporting fixture triggered one High finding per scan. No terms were accepted. The tests used no real saves or third-party engines. ZBSpec passed 3/3, with the existing sysctl, asset and vanilla Lua warnings.
+
+Python passed 87 tests. Rust passed 78 with one ignored UDP helper exercised by its parent. Both otherwise ignored JVM tests ran explicitly. Java passed 262 with 8 aborted, 0 skipped and 0 failed. All 13 probe checks, desktop, JNI, Metal and visible-window checks passed. The protected manifest is unchanged. Contract verification and the packaged test stopped for owner review of 13 changed entries and 3 additions across the scanner and profile changes. Packaged selector, world creation and Continue, licensed Windows and Linux, real Steam controls, live multiplayer, Workshop inspection and PZO or Viewpoint engine compatibility remain unverified on this tree.
+
+## Scanner isolation · 2026-12-16
+
+Local working tree based on `10a0285`, macOS 26.5.2 (25F84) arm64, Apple M4 Pro, Metal 4, PZ 42.23.0 (bda9fe80f6), Steam build 27379912 and bundled Java 25.0.5.1. The scanner's Seatbelt probe denied writes to a read-only input, reads of sibling test secrets and a connection to a live loopback listener. The launcher rejected a missing scanner and a malformed JAR before opening a synthetic profile. Standalone scans of the render, world, selector and ZBSpec fixtures preserved the expected clean and High results.
+
+Rust passed 76 tests with one ignored UDP helper exercised by its parent. Both JVM tests were run explicitly. Python passed 87 tests. Java passed 262 with 8 aborted, 0 skipped and 0 failed. All 13 probe checks, JNI, Metal compute, on-screen window checks, the desktop fixture and ZBSpec 3/3 passed. Initialization logged sysctl, asset and vanilla Lua warnings.
+
+The contract check and `build-launcher.sh --test` stopped pending owner review of seven changed files and two additions. All 106 original entries match the base commit, with 99 unchanged in the working tree. No baseline hashes were updated. Packaged render, world and selector tests need a fresh run after review. Linux, Windows, live multiplayer, Steam controls and a disposable Workshop run remain unverified for this change.
+
+## Security verification · 2026-12-16
+
+At `10a0285` on macOS 26.5.2 (25F84) arm64, Apple M4 Pro, Metal 4, PZ 42.23.0 (bda9fe80f6), Steam build 27379912 and bundled Java 25.0.5.1, all 106 contract hashes matched. Python passed 87 tests and Rust passed 70 with one ignored UDP helper exercised by its parent. All 13 Seatbelt checks, both JVM profiles, JNI, Metal compute and on-screen window checks passed. Java passed 262 tests with 8 explicit aborts, 0 skipped and 0 failures. Game initialization logged vanilla Lua and asset warnings. ZBSpec passed 3/3. The local ZIP passed readiness, 90 render callbacks, temporary world creation and Continue with player and database integrity checks. Three selector launches confirmed 136 entries, fixture dependency activation, removal and persistence across restarts.
+
+The [same-commit CI run](https://github.com/gunjunlee/ZombieGuard/actions/runs/49601294696) passed all ten required checks. A local run of the update monitor found no OSV matches for its seven direct dependencies. A separate check of 367 locked crates and 40 Maven coordinates found one [maintenance notice for chrono](https://rustsec.org/advisories/RUSTSEC-2026-0543.html) through MXC. Live multiplayer, real Steam controls and licensed Windows and Linux gameplay remain unverified in this run.
+
 ## Desktop release checks · 2026-12-16
 
 These results cover the local working tree. The table covers local checks. CI results follow separately. No game installation was modified and nothing was published to Steam.

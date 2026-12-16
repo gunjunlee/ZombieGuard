@@ -34,7 +34,8 @@ java -Xmx512m -cp java/build/jdk25/libs/ZombieBuddy.jar tests/workshop/Viewpoint
 Use OpenSSL 3+ and the locked Rust scanner on an isolated Linux runner. Supply a fresh absolute output directory. The weekly job downloads the packages and checks live public metadata for all seven item IDs, uploader IDs, app, visibility and ban status. Omit `--live-publishers` for a fully offline audit of previously fetched files. The audit compares selected file hashes, counts and rule findings. It omits media excluded by the scanner. Differences require review. Never upload game assets, Workshop packages, raw logs or private paths.
 
 ```sh
-cargo build --locked --manifest-path runtime/Cargo.toml --bin szb-scan
+sudo apt-get update && sudo apt-get install -y bubblewrap
+cargo build --locked --manifest-path runtime/Cargo.toml --bin szb-scan --bin szb-probe
 bash tests/workshop/fetch.sh "$RUNNER_TEMP/szb-workshop"
 python3 tests/workshop/audit.py "$RUNNER_TEMP/szb-workshop/items/steamapps/workshop/content/108600" --check --live-publishers
 ```

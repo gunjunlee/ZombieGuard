@@ -1,4 +1,6 @@
-//! The probe and the JVM use the same request. Only command and timeout differ.
+//! Probe each workload with its actual grants before handing it to MXC.
+pub mod scan;
+
 use crate::multiplayer::Session;
 use crate::probe::{ProbeOptions, ProbeReport};
 use anyhow::{Context, Result, bail, ensure};
@@ -7,6 +9,7 @@ use mxc_sdk::v1::policy::{
     NetworkPolicy, UiPolicy,
 };
 use mxc_sdk::v1::{self, ContainerRequest, Containment, WaitResult};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 
 pub fn platform_support() -> Platform {
@@ -99,6 +102,7 @@ fn scheme_quote(path: &Path) -> String {
 #[cfg(target_os = "macos")]
 fn profile(
     readonly: &[PathBuf],
+    inputs: &[PathBuf],
     writable: &[PathBuf],
     executables: &[PathBuf],
     gui: bool,
@@ -156,6 +160,7 @@ fn profile(
     p.push_str("(allow file-read-data (literal \"/\"))\n");
     for dir in readonly
         .iter()
+        .chain(inputs)
         .chain(writable)
         .flat_map(|p| p.ancestors().skip(1))
         .collect::<std::collections::BTreeSet<_>>()
@@ -222,6 +227,10 @@ fn profile(
             "(allow file-read* file-map-executable (subpath {}))",
             scheme_quote(path)
         );
+    }
+    // Untrusted scanner inputs are data, including native libraries.
+    for path in inputs {
+        let _ = writeln!(p, "(allow file-read* (subpath {}))", scheme_quote(path));
     }
     for path in writable {
         let _ = writeln!(
@@ -335,6 +344,39 @@ fn probe_command(probe_exe: &Path, opts: &ProbeOptions) -> Result<String> {
     quote_command(&argv)
 }
 
+/// Keep the private tree and the network denial control alive for the entire job.
+pub struct Workspace {
+    pub opts: ProbeOptions,
+    _temp: tempfile::TempDir,
+    _listener: TcpListener,
+}
+
+impl Workspace {
+    pub fn new() -> Result<Self> {
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("ZombieBuddy-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(std::fs::Permissions::from_mode(0o700));
+        }
+        let temp = builder.tempdir()?;
+        let base = temp.path().canonicalize()?;
+        let mut opts = crate::probe::prepare_fixtures(
+            &base.join("fixtures"),
+            &base.join("secret"),
+            &base.join("protected"),
+        )?;
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        opts.network_target = Some(listener.local_addr()?);
+        Ok(Self {
+            opts,
+            _temp: temp,
+            _listener: listener,
+        })
+    }
+}
+
 pub struct GameAccess<'a> {
     pub java: &'a Path,
     pub readonly: &'a [PathBuf],
@@ -349,17 +391,32 @@ pub fn request(
     opts: &ProbeOptions,
     game: Option<&GameAccess<'_>>,
 ) -> Result<ContainerRequest> {
+    build_request(probe, opts, game, None)
+}
+
+fn build_request(
+    probe: &Path,
+    opts: &ProbeOptions,
+    game: Option<&GameAccess<'_>>,
+    scanner: Option<(&Path, &[PathBuf])>,
+) -> Result<ContainerRequest> {
     let probe = std::fs::canonicalize(probe)?;
     let home = opts.root.join("allowed").canonicalize()?;
     let mut readonly = vec![opts.root.join("readonly").canonicalize()?, probe.clone()];
+    let mut inputs = &[][..];
+    if let Some((exe, paths)) = scanner {
+        ensure!(game.is_none(), "scanner cannot share game grants");
+        readonly.push(exe.to_owned());
+        inputs = paths;
+    }
     if let Some(g) = game {
-        for path in g.readonly {
-            ensure!(
-                !opts.root.starts_with(path),
-                "read grant covers private probe fixtures"
-            );
-        }
         readonly.extend_from_slice(g.readonly);
+    }
+    for path in readonly.iter().chain(inputs) {
+        ensure!(
+            !opts.root.starts_with(path),
+            "read grant covers private probe fixtures"
+        );
     }
     let mut writable = vec![home.clone()];
     if let Some(data) = game.and_then(|g| g.profile) {
@@ -411,8 +468,18 @@ pub fn request(
         if let Some(g) = game {
             executables.push(g.java.to_owned());
         }
+        if let Some((exe, _)) = scanner {
+            executables.push(exe.to_owned());
+        }
         let mut cfg = v1::configs::SeatbeltConfig::default();
-        cfg.profile_override = Some(profile(&readonly, &writable, &executables, gui, session));
+        cfg.profile_override = Some(profile(
+            &readonly,
+            inputs,
+            &writable,
+            &executables,
+            gui,
+            session,
+        ));
         Containment::Seatbelt(cfg)
     };
     #[cfg(not(target_os = "macos"))]
@@ -453,7 +520,11 @@ pub fn request(
         containment,
         filesystem: Some(FilesystemPolicy {
             readwrite_paths: writable.iter().map(|p| utf8(p)).collect::<Result<_>>()?,
-            readonly_paths: readonly.iter().map(|p| utf8(p)).collect::<Result<_>>()?,
+            readonly_paths: readonly
+                .iter()
+                .chain(inputs)
+                .map(|p| utf8(p))
+                .collect::<Result<_>>()?,
             denied_paths: denied,
             clear_policy_on_exit: None,
         }),
@@ -491,7 +562,14 @@ pub fn verified_jvm(
         argv.first() == Some(&jvm_path(access.java)?),
         "unexpected JVM executable"
     );
-    let mut req = request(probe, opts, Some(access))?;
+    verified_command(request(probe, opts, Some(access))?, argv, timeout_ms)
+}
+
+fn verified_command(
+    mut req: ContainerRequest,
+    argv: &[String],
+    timeout_ms: Option<u32>,
+) -> Result<ContainerRequest> {
     let mut check = req.clone();
     req.command = quote_command(argv)?;
     req.timeout_ms = timeout_ms;
@@ -542,7 +620,7 @@ mod tests {
     #[test]
     fn drawable_surface_is_gui_only() {
         for gui in [false, true] {
-            let policy = profile(&[], &[], &[], gui, None);
+            let policy = profile(&[], &[], &[], &[], gui, None);
             assert_eq!(policy.contains("\"IOGPUSurfaceMTL\""), gui);
             assert_eq!(policy.contains("\"com.apple.dock.server\""), gui);
             assert!(policy.contains("(deny network*)"));

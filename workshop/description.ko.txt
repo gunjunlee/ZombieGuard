@@ -1,0 +1,20 @@
+ZombieGuard로 안전하게 플레이하세요. 멀티플레이는 아직 지원하지 않습니다.
+
+ZombieGuard는 악성 모드가 게임 밖의 정보에 접근하지 못하도록 제한합니다. 다만 모든 위험을 막을 수는 없습니다.
+
+앱 다운로드 · GitHub에서 gunjunlee/ZombieGuard-Releases를 검색하고 Releases → Assets를 여세요. 목록이 비어 있으면 아직 배포 전입니다. 구독만으로는 실행할 수 없습니다.
+
+1. 구독하고 Steam 다운로드가 끝날 때까지 기다리세요.
+2. 본인의 운영체제와 CPU에 맞는 ZIP과 .zip.sha256을 받으세요. 파일명에서 ZombieGuard 뒤에 오는 버전이 이 설명 첫 줄과 같아야 합니다. 저장소 첫 화면 안내대로 SHA-256을 확인하고 게임 폴더 밖에 압축을 푸세요.
+   Windows는 ZombieGuard.exe, Mac은 ZombieGuard.app, Linux는 ./ZombieGuard를 여세요.
+   출처와 해시가 맞고 미확인 앱 경고만 뜰 때 Windows는 추가 정보 → 실행, Mac은 시스템 설정 → 개인정보 보호 및 보안에서 ZombieGuard에 ‘그래도 열기’가 표시될 때만 선택하세요. 버튼이 없거나 손상·악성코드 경고가 뜨면 중단하세요.
+3. 고급 옵션에서 ‘창작마당 일치’를 확인하고 Steam 연결 → 복사를 누르세요. 불일치하면 Steam 다운로드를 마친 뒤 앱을 다시 열어 확인하세요.
+4. Steam에서 Project Zomboid → 속성 → 일반 → 실행 옵션을 여세요. 기존 내용은 따로 보관하고 복사한 한 줄로 바꾸세요. 이제 Steam에서 플레이를 누르면 ZombieGuard가 열립니다.
+5. 프로필을 고르고 실행을 누르세요. Windows, Mac, Linux에서 세이브 가져오기로 기존 월드를 복사할 수 있습니다. 설정 가져오기와 백업, 복원은 고급 옵션에 있습니다.
+
+게임 첫 화면의 모드 메뉴에서 원하는 모드를 고르세요. 다음에도 선택이 유지됩니다. 원본 ZombieBuddy와 동시에 사용하지 마세요. 믿을 수 있는 모드만 허용하세요. 서명 없는 Java 모드는 기본으로 차단됩니다. 필요한 경우 고급 옵션에서 허용한 뒤 개별 승인하세요.
+
+Project Zomboid 42.23용 비공식 프로젝트입니다. The Indie Stone은 Java 모드를 지원하지 않습니다. ZombieGuard는 Andrey “Zed” Zaikin과 기여자들의 ZombieBuddy(MIT)를 바탕으로 ZombieGuard 기여자들이 독립적으로 개발하고 있습니다.
+
+https://steamcommunity.com/sharedfiles/filedetails/?id=3619862853
+원본 소스 · GitHub · zed-0xff/ZombieBuddy · c404342fb616cf1227da3072d4167d90feef5e8d

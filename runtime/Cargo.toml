@@ -26,7 +26,6 @@ mxc-sdk = "=1.2.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
-yara-x = "=1.25.0"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 tempfile = "3"
@@ -36,6 +35,11 @@ rustix = { version = "1.1.6", features = ["fs"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nix = { version = "=0.32.0", features = ["net"] }
+# Hardened Runtime forbids native JIT pages in the signed scanner.
+yara-x = { version = "=1.25.0", features = ["pulley"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+yara-x = "=1.25.0"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }

@@ -51,6 +51,26 @@ public final class DesktopTest {
         var saved = Launcher.Options.read(Launcher.CONFIG);
         if (saved.memory() != 13 || !saved.allowUnsignedMods() || !saved.selected().equals(List.of(mod)))
             throw new AssertionError("settings did not persist");
+        var other = Launcher.Profile.create("Viewpoint + PZO");
+        new Launcher.Options("", 8, List.of(), false, false).write(other.config());
+        Files.writeString(other.base().resolve("name.txt"), other.name());
+        Files.writeString(other.base().resolve("installed.txt"), "mods-0123456789abcdef\n");
+        app.profiles.doClick();
+        var choices = find(app.frame, JList.class, l -> l.getModel().getSize() == 2);
+        choices.setSelectedIndex(1);
+        find(app.frame, JButton.class, b -> "Switch profile".equals(b.getText())).doClick();
+        if (!Launcher.Profile.active().equals(other) || app.options.memory() != 8
+                || app.options.allowUnsignedMods() || !app.options.selected().isEmpty())
+            throw new AssertionError("profiles shared launch settings");
+        app.settings.doClick();
+        find(app.frame, JSlider.class, s -> true).setValue(11);
+        apply();
+        if (other.options().memory() != 11 || !saved.equals(Launcher.Options.read(Launcher.CONFIG)))
+            throw new AssertionError("profile settings not isolated");
+        app.switchProfile(Launcher.Profile.DEFAULT);
+        if (Launcher.Profile.active().named() || !app.options.equals(saved))
+            throw new AssertionError("default profile not restored");
+        System.out.println("PASS profile switch and independent launch settings");
         app.frame.dispose();
         app = new Launcher(child, library, "27379912", saved, false);
         app.play.doClick();

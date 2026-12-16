@@ -65,11 +65,17 @@ class PackageLauncherTests(unittest.TestCase):
         return root
 
     def run_package(self, root, **kwargs):
-        with mock.patch.object(pkg.launcher_notices, "collect", return_value=b"sample notices"), mock.patch.object(
+        with mock.patch.object(pkg, "finish_mac") as finish, mock.patch.object(
+            pkg.launcher_notices, "collect", return_value=b"sample notices"
+        ), mock.patch.object(
             pkg.subprocess, "run",
             return_value=subprocess.CompletedProcess([], 0),
         ) as run:
             result = pkg.package(root=root, **kwargs)
+        if kwargs.get("system") == "Darwin":
+            finish.assert_called_once_with(mock.ANY, kwargs.get("local", False))
+        else:
+            finish.assert_not_called()
         run.assert_called_once()
         call = run.call_args
         self.assertEqual(call.args[0], [sys.executable, "scripts/workshop_meta.py", "--check"])
@@ -80,6 +86,46 @@ class PackageLauncherTests(unittest.TestCase):
         with zipfile.ZipFile(zip_path) as zf:
             return set(zf.namelist())
 
+    def test_mac_notary_requires_acceptance_and_checks_final_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.zip"
+            path.touch()
+            for status in ("Invalid", "Accepted"):
+                def run(cmd, **kwargs):
+                    return subprocess.CompletedProcess(cmd, 0, json.dumps({"status": status, "id": "example"}))
+                with mock.patch.object(pkg, "developer_id", return_value="identity"), mock.patch.object(
+                    subprocess, "run", side_effect=run
+                ) as commands:
+                    if status == "Invalid":
+                        with self.assertRaisesRegex(pkg.PackageError, "Invalid"):
+                            pkg.finish_mac(path, False)
+                    else:
+                        pkg.finish_mac(path, False)
+                    calls = [c.args[0] for c in commands.call_args_list]
+                    signed = [c for c in calls if "--sign" in c]
+                    self.assertEqual([pathlib.Path(c[-1]).name for c in signed], ["szb-probe", "szb-scan", "ZombieGuard.app"])
+                    self.assertTrue(all("--timestamp" in c and "runtime" in c for c in signed))
+                    submit = next(c for c in calls if "submit" in c)
+                    self.assertTrue(any(pathlib.Path(c[0]).name == "szb-scan" for c in calls[:calls.index(submit)]))
+                    self.assertIn("ZombieGuard", submit)
+                    self.assertIn("--wait", submit)
+                    self.assertEqual(any("staple" in c for c in calls), status == "Accepted")
+                    if status == "Accepted":
+                        self.assertIn("validate", calls[-2])
+                        self.assertIn("spctl", calls[-1])
+
+    def test_failed_signing_never_replaces_previous_zip(self):
+        root = self.fixture()
+        archive, checksum = self.run_package(root, system="Darwin", machine="arm64")
+        archive.write_bytes(b"previous")
+        previous = checksum.read_bytes()
+        with mock.patch.object(pkg.launcher_notices, "collect", return_value=b"sample"), \
+                mock.patch.object(pkg, "finish_mac", side_effect=pkg.PackageError("rejected")), \
+                self.assertRaisesRegex(pkg.PackageError, "rejected"):
+            pkg.package(root, system="Darwin", machine="arm64")
+        self.assertEqual(archive.read_bytes(), b"previous")
+        self.assertEqual(checksum.read_bytes(), previous)
+
     def test_macos_production_app_bundle_and_hashes(self):
         root = self.fixture()
         zip_path, sha_path = self.run_package(root, system="Darwin", machine="arm64")
@@ -88,11 +134,12 @@ class PackageLauncherTests(unittest.TestCase):
         self.assertEqual(sha_path, root / "build" / "launcher" / f"{stem}.zip.sha256")
         digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
         self.assertEqual(sha_path.read_text(encoding="ascii"), f"{digest}  {zip_path.name}\n")
-        base = "ZombieGuard.app/Contents/MacOS"
+        base = "ZombieGuard.app/Contents/Resources"
+        binaries = "ZombieGuard.app/Contents/MacOS"
         expected = {
             "ZombieGuard.app/Contents/Info.plist",
             "ZombieGuard.app/Contents/Resources/ZombieGuard.icns",
-            f"{base}/szb-launch", f"{base}/szb-probe", f"{base}/szb-scan",
+            f"{binaries}/szb-launch", f"{binaries}/szb-probe", f"{binaries}/szb-scan",
             f"{base}/launcher-ui.jar", f"{base}/LICENSE.txt", f"{base}/SECURITY.md",
             f"{base}/doc/PLAY.md", f"{base}/workshop.json", f"{base}/CREDITS.txt", f"{base}/THIRD_PARTY.txt",
         }
@@ -115,9 +162,9 @@ class PackageLauncherTests(unittest.TestCase):
                 "publishedfileid": 12345,
                 "agent_sha256": hashlib.sha256(AGENT).hexdigest(),
             })
-            launch = zf.getinfo(f"{base}/szb-launch")
+            launch = zf.getinfo(f"{binaries}/szb-launch")
             self.assertEqual((launch.external_attr >> 16) & 0o777, 0o750)
-            self.assertTrue((zf.getinfo(f"{base}/szb-probe").external_attr >> 16) & 0o111)
+            self.assertTrue((zf.getinfo(f"{binaries}/szb-probe").external_attr >> 16) & 0o111)
             self.assertNotIn(f"{base}/ZombieBuddy.jar", zf.namelist())
             self.assertNotIn(str(root), "\n".join(zf.namelist()))
 
@@ -127,7 +174,7 @@ class PackageLauncherTests(unittest.TestCase):
         stem = f"ZombieGuard-{VERSION}-macos-arm64-local"
         self.assertEqual(zip_path, root / "build" / "launcher" / f"{stem}.zip")
         self.assertEqual(sha_path, root / "build" / "launcher" / f"{stem}.zip.sha256")
-        base = "ZombieGuard.app/Contents/MacOS"
+        base = "ZombieGuard.app/Contents/Resources"
         with zipfile.ZipFile(zip_path) as zf:
             self.assertEqual(zf.read(f"{base}/ZombieBuddy.jar"), AGENT)
             self.assertEqual(zf.read(f"{base}/THIRD_PARTY.txt"), b"sample notices")
@@ -165,7 +212,8 @@ class PackageLauncherTests(unittest.TestCase):
                 python, isolated, script = args
                 self.assertEqual((python, isolated), (sys.executable, "-I"))
                 self.assertEqual(script.read_bytes(), b"test")
-                binary = script.parent.parent / name
+                folder = script.parent.parent
+                binary = (folder.with_name("MacOS") if platform == "darwin" else folder) / name
                 self.assertTrue(binary.is_file())
                 if platform != "win32":
                     self.assertTrue(os.access(binary, os.X_OK))

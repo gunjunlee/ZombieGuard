@@ -1,15 +1,114 @@
 """Check a native debug build on CI without installing Steam or the game."""
 import argparse
+from functools import partial
+import hashlib
 import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
 from launcher_notices import collect
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def profile_command(exe, env, key, *args, ok=True):
+    proc = subprocess.run([exe, "--profile", key, *args], env=env, capture_output=True, timeout=120)
+    if (proc.returncode == 0) != ok:
+        raise AssertionError((args[0], proc.returncode, proc.stderr[-500:]))
+    return proc.stdout.strip().decode("ascii")
+
+
+def check_transfers(exe, home):
+    profiles = home / ".zombieguard/profiles"
+    a, b = "a" * 32, "b" * 32
+    for key in (a, b):
+        (profiles / key).mkdir(parents=True)
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
+    invoke = partial(profile_command, exe, env)
+    source = home / "Zomboid"
+    world = source / "Saves/Sandbox/한글 월드"
+    (world / "map").mkdir(parents=True)
+    for name in ("map_ver.bin", "players.db"):
+        (world / name).write_bytes(b"data")
+    (source / "options.ini").write_bytes(b"volume=8")
+    data = profiles / a / "profile"
+    before = invoke(a, "backup")
+    invoke(a, "import", "worlds", "Sandbox/한글 월드")
+    assert (data / "Saves/Sandbox/한글 월드/players.db").read_bytes() == b"data"
+    assert not (data / "options.ini").exists()
+    invoke(a, "import", "settings")
+    assert (data / "options.ini").read_bytes() == b"volume=8"
+    invoke(b, "restore", before, ok=False)
+    undo = invoke(a, "restore", before)
+    assert not (data / "options.ini").exists() and not (data / "Saves/Sandbox").exists()
+    invoke(a, "restore", undo)
+    assert (data / "options.ini").read_bytes() == b"volume=8"
+    assert (world / "players.db").read_bytes() == b"data"
+    assert (data / "Saves/Sandbox/한글 월드/players.db").read_bytes() == b"data"
+    if os.name == "nt":
+        # A junction is a reparse point even when the OS reports a directory.
+        subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", "linked", "map"],
+                       cwd=world, check=True, capture_output=True)
+        invoke(a, "import", "worlds", "Sandbox/한글 월드", ok=False)
+        (world / "linked").rmdir()
+    print("PASS profile save and settings import, backup, restore and undo")
+
+
+def check_profiles(base, exe, env, guard, home):
+    profiles = home / ".zombieguard/profiles"
+    a, b, both = ("a" * 32, "b" * 32, "c" * 32)
+    for key in (a, b, both):
+        (profiles / key).mkdir(parents=True)
+
+    invoke = partial(profile_command, exe, env)
+
+    one, two = base / "SampleA", base / "SampleB"
+    for mod in (one, two):
+        mod.mkdir()
+        (mod / "mod.info").write_text(f"id={mod.name}\n")
+    (one / "fixture.txt").write_text("original")
+    invoke(a, "install-mods", one)
+    (one / "fixture.txt").write_text("updated outside profile")
+    invoke(b, "install-mods", two)
+    invoke(both, "copy-mods", a)
+    invoke(both, "install-mods", one, two)
+    (two / "broken.jar").write_bytes(b"bad archive")
+    invoke(a, "install-mods", two, ok=False)
+    invoke("../profile", "clear-mods", ok=False)
+    invoke("d" * 32, "clear-mods", ok=False)
+    invoke(b, "run", guard, one, ok=False)
+    shutil.rmtree(one)
+    shutil.rmtree(two)
+    # Exercise the UI path with a synthetic package and an unrelated local mod.
+    extra = home / "Zomboid/mods/Unselected/42"
+    extra.mkdir(parents=True)
+    (extra / "mod.info").write_text("id=Unselected\n")
+    shutil.copy2(exe.with_name("szb-scan" + exe.suffix), base)
+    shutil.copy2(guard, base / "ZombieBuddy.jar")
+    (base / "workshop.json").write_text(json.dumps({
+        "local": True, "agent_sha256": hashlib.sha256(guard.read_bytes()).hexdigest()
+    }))
+
+    def play(key, expected, state):
+        with subprocess.Popen([base / exe.name, "--profile", key, "play-ui", "4", "auto"],
+                              stdin=subprocess.PIPE, env=env) as app:
+            if app.wait(timeout=120):
+                raise AssertionError("named UI profile did not start")
+        data = profiles / key / "profile"
+        assert (data / "Saves/Sandbox/내 월드/check.txt").read_text() == state
+        assert (data / "mod_storage/fixture.txt").read_text() == expected
+
+    play(a, "Aoriginal", "new")
+    play(b, "B", "new")
+    invoke(a, "clear-mods")
+    play(both, "AoriginalB", "new")
+    play(a, "", "restored")
+    assert (home / ".zombieguard/profile/Saves/Sandbox/내 월드/check.txt").read_text() == "restored"
+    print("PASS isolated profile installs, clone, failed install rollback, independent saves and settings")
 
 
 def check_session(base, exe, env, work, java):
@@ -31,17 +130,34 @@ def check_session(base, exe, env, work, java):
     home.mkdir()
     env.update(HOME=str(home), USERPROFILE=str(home))
     profile = home / ".zombieguard/profile"
+    mod = base / "테스트 모드"
+    mod.mkdir()
+    (mod / "mod.info").write_text("id=ScanTest\n", encoding="ascii")
+    # A package missing its scanner must stop before opening the profile or launching Java.
+    for name in ("szb-launch", "szb-probe"):
+        shutil.copy2(exe.with_name(name + exe.suffix), base)
+    missing = subprocess.run([base / exe.name, "run", guard, mod], env=env, capture_output=True, timeout=120)
+    if not missing.returncode or profile.exists() or b"mod scanner" not in missing.stderr:
+        raise SystemExit("Missing scanner did not block game startup")
+    bad = mod / "broken.jar"
+    bad.write_bytes(b"invalid archive")
+    rejected = subprocess.run([exe, "run", guard, mod], env=env, capture_output=True, timeout=120)
+    if not rejected.returncode or profile.exists() or b"mod scan rejected" not in rejected.stderr:
+        raise SystemExit("Rejected archive reached game startup")
+    bad.unlink()
     for expected in ("new", "restored"):
-        subprocess.run([exe, "run", guard], env=env, check=True, timeout=120)
+        subprocess.run([exe, "run", guard, mod], env=env, check=True, timeout=120)
         if (profile / "Saves/Sandbox/내 월드/check.txt").read_bytes() != expected.encode():
             raise SystemExit("Unexpected save after launcher exit")
     print("PASS two launcher sessions, saved settings and Korean world path (no game)")
+    check_profiles(base, exe, env, guard, home)
 
 
 def check(base, session=False):
     system = platform.system()
     suffix = ".exe" if system == "Windows" else ""
     exe = ROOT / "runtime/target/debug" / ("szb-launch" + suffix)
+    check_transfers(exe, base / "transfers")
     steam = base / "게임 설치/steamapps"
     root = steam / "common/ProjectZomboid"
     if system == "Darwin":

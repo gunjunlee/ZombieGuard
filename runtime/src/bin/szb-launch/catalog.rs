@@ -14,8 +14,8 @@ struct Entry {
     loaded: bool,
 }
 
-#[derive(Default)]
 pub(super) struct Catalog {
+    scan: fn(&Path) -> Result<()>,
     entries: Vec<Entry>,
     batch: usize,
     pub(super) budget: ModBudget,
@@ -174,6 +174,15 @@ fn preview(source: &Path, dest: &Path, budget: &mut Budget) -> Result<String> {
 }
 
 impl Catalog {
+    pub(super) fn new(scan: fn(&Path) -> Result<()>) -> Self {
+        Self {
+            scan,
+            entries: Vec::new(),
+            batch: 0,
+            budget: ModBudget::default(),
+        }
+    }
+
     pub(super) fn discover(
         &mut self,
         user: &Path,
@@ -213,7 +222,7 @@ impl Catalog {
         }
         let mut seen: HashSet<_> = active.iter().map(|s| s.to_ascii_lowercase()).collect();
         let mut budget = (50000, 256u64 << 20);
-        let mut previews = Vec::new();
+        let previews = tempfile::tempdir_in(mods)?;
         for source in roots
             .iter()
             .filter_map(|root| dirs(root).ok())
@@ -223,17 +232,18 @@ impl Catalog {
             if source.ends_with("ZombieBuddy") {
                 continue;
             }
-            let dest = mods.join(format!("zg-item-{}", self.entries.len()));
-            ensure!(!dest.exists(), "reserved mod folder name");
+            let name = format!("zg-item-{}", self.entries.len());
+            let dest = previews.path().join(&name);
+            let preview_path = mods.join(name);
+            ensure!(!preview_path.try_exists()?, "reserved mod folder name");
             let mut remaining = budget;
             match preview(&source, &dest, &mut remaining) {
                 Ok(id) if seen.insert(id.to_ascii_lowercase()) => {
                     budget = remaining;
-                    previews.push(dest.clone());
                     self.entries.push(Entry {
                         id,
                         source,
-                        preview: dest,
+                        preview: preview_path,
                         loaded: false,
                     });
                 }
@@ -241,8 +251,9 @@ impl Catalog {
                 _ => {}
             }
         }
-        if !previews.is_empty() {
-            scan_mods(&previews)?;
+        if !self.entries.is_empty() {
+            (self.scan)(previews.path())?;
+            publish_batch(previews.path(), mods)?;
             let list = self
                 .entries
                 .iter()
@@ -329,12 +340,7 @@ impl Catalog {
             pending.push((entry, dest));
         }
         ensure!(!pending.is_empty(), "empty mod request");
-        scan_mods(
-            &pending
-                .iter()
-                .map(|(_, dir)| dir.clone())
-                .collect::<Vec<_>>(),
-        )?;
+        (self.scan)(scratch.path())?;
         for (entry, dest) in pending {
             fs::rename(&entry.preview, dest.with_extension("preview"))?;
             fs::rename(dest, &entry.preview)?;
@@ -358,7 +364,14 @@ mod tests {
         let mods = root.join("readonly/mods");
         fs::create_dir_all(&mods)?;
         fs::create_dir_all(root.join("allowed"))?;
-        let mut catalog = Catalog::default();
+        // These deterministic tests run on builders without an OS backend.
+        let mut catalog = Catalog::new(|dir| {
+            use secure_zombie_buddy::{policy::ScanPolicy, scanner::scan_paths};
+            let policy = ScanPolicy::default();
+            let report = scan_paths(&[dir.to_owned()], &policy, None)?;
+            ensure!(!report.should_block(&policy), "rejected batch");
+            Ok(())
+        });
         catalog.discover(root, &root.join("steamapps"), &mods, &[])?;
         Ok(catalog)
     }

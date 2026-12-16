@@ -1,12 +1,12 @@
 //! Closed-game backups live outside all writable game paths. Keep the profile lock throughout.
 use super::{Profile, directory};
-use crate::integrity::{open_regular, require_real_dir};
+use crate::integrity::{is_reparse_or_symlink, open_regular, require_real_dir};
 use anyhow::{Result, ensure};
+#[cfg(unix)]
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -24,14 +24,19 @@ pub(super) fn copy_tree(
     let mut dirs = vec![source.to_owned()];
     while let Some(dir) = dirs.pop() {
         let before = fs::symlink_metadata(&dir)?;
-        ensure!(before.is_dir(), "invalid save folder");
+        ensure!(
+            before.is_dir() && !is_reparse_or_symlink(&before),
+            "invalid save folder"
+        );
         fs::create_dir(dest.join(dir.strip_prefix(source)?))?;
         let mut entries = fs::read_dir(&dir)?.collect::<std::io::Result<Vec<_>>>()?;
         entries.sort_unstable_by_key(|e| e.file_name());
         for entry in entries {
             let path = entry.path();
             let relative = path.strip_prefix(source)?;
-            let directory = entry.file_type()?.is_dir();
+            let metadata = entry.metadata()?;
+            ensure!(!is_reparse_or_symlink(&metadata), "linked save entry");
+            let directory = metadata.is_dir();
             if !directory && !include(relative)? {
                 continue;
             }
@@ -43,7 +48,7 @@ pub(super) fn copy_tree(
             }
             let mut input = open_regular(&path)?;
             let meta = input.metadata()?;
-            ensure!(meta.nlink() == 1, "linked save file");
+            super::check_links(&input)?;
             let mut output = File::create_new(dest.join(relative))?;
             hash.update(meta.len().to_le_bytes());
             let mut remaining = meta.len();
@@ -70,6 +75,14 @@ pub(super) fn copy_tree(
 }
 
 impl Profile {
+    pub(super) fn replace_profile(&self, fresh: &Path) -> Result<()> {
+        #[cfg(unix)]
+        renameat_with(CWD, &self.root, CWD, fresh, RenameFlags::EXCHANGE)?;
+        #[cfg(windows)]
+        super::staged_swap(&self.root, fresh)?;
+        Ok(())
+    }
+
     fn backups(&self) -> Result<std::path::PathBuf> {
         directory(&self.root.with_file_name("backups"))
     }
@@ -92,6 +105,9 @@ impl Profile {
             .duration_since(SystemTime::UNIX_EPOCH)?
             .as_micros()
             .to_string();
+        #[cfg(windows)]
+        fs::rename(pending.path(), backups.join(&id))?;
+        #[cfg(unix)]
         renameat_with(
             CWD,
             pending.path(),
@@ -120,7 +136,7 @@ impl Profile {
             "damaged backup"
         );
         let undo = self.backup()?;
-        renameat_with(CWD, &self.root, CWD, restored, RenameFlags::EXCHANGE)?;
+        self.replace_profile(&restored)?;
         Ok(undo)
     }
 }
@@ -128,6 +144,7 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::symlink;
 
     #[test]
@@ -174,9 +191,15 @@ mod tests {
         assert!(p.restore(&id).is_err());
         fs::remove_file(&copy)?;
         assert!(p.restore(&id).is_err());
+        #[cfg(unix)]
         symlink(&save, &copy)?;
+        #[cfg(windows)]
+        fs::hard_link(&save, &copy)?;
         assert!(p.restore(&id).is_err());
         assert!(p.restore("../profile").is_err());
+        #[cfg(windows)]
+        fs::hard_link(&save, p.root.join("Lua/link"))?;
+        #[cfg(unix)]
         symlink(home.path(), p.root.join("Lua/link"))?;
         assert!(p.backup().is_err());
         assert_eq!(fs::read_dir(p.backups()?)?.count(), 1);

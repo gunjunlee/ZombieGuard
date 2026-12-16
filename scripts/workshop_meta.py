@@ -59,16 +59,24 @@ def staged_id():
     return validate_id(ids[0])
 
 
+def descriptions(version):
+    result = {}
+    for lang in ("ko", "en"):
+        body = read(f"workshop/description.{lang}.txt").decode().strip()
+        if not all(s in body for s in ("ZombieBuddy", "Andrey", "Zaikin", "MIT", "zed-0xff/ZombieBuddy")):
+            raise ValueError(f"Missing ZombieBuddy author, license or source in Workshop description ({lang})")
+        result[lang] = f"ZombieGuard {version}\n\n{body}"
+    return result
+
+
 def vdf():
     item = item_id()
-    title, description, version = (read(n).decode().strip() for n in
-        ("workshop/title.txt", "workshop/description.txt", "java/VERSION"))
-    if not all((title, description, version)) or "\n" in title or "\n" in version:
-        raise ValueError("Invalid title, description or version")
-    if not all(s in description for s in ("ZombieBuddy", "Andrey", "Zaikin", "MIT", "github.com/zed-0xff/ZombieBuddy")):
-        raise ValueError("Missing ZombieBuddy author, license or source in Workshop description")
+    title, version = (read(n).decode().strip() for n in ("workshop/title.txt", "java/VERSION"))
+    if not title or not version or "\n" in title or "\n" in version:
+        raise ValueError("Invalid title or version")
     fields = dict(appid="108600", publishedfileid=item, contentfolder=str(STAGE / "Contents"),
-                  previewfile=str(STAGE / "preview.png"), title=title, description=description,
+                  previewfile=str(STAGE / "preview.png"), title=title,
+                  description=descriptions(version)["en"],
                   changenote=version)
     if item == "0":
         fields["visibility"] = "2"  # Only new items request a visibility change.
@@ -125,10 +133,15 @@ def check():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--description", choices=("ko", "en"))
     try:
-        if parser.parse_args().check:
+        args = parser.parse_args()
+        if args.check:
             check()
+        elif args.description:
+            print(descriptions(read("java/VERSION").decode().strip())[args.description])
         else:
             print(vdf(), end="")
     except Exception as e:

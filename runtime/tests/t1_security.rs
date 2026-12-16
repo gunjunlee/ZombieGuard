@@ -493,3 +493,117 @@ fn probe_binary_runs_outside_sandbox_for_sanity() {
             .is_err()
     );
 }
+
+#[test]
+fn scanner_never_parses_without_its_probe() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let scanner = tmp
+        .path()
+        .join(format!("szb-scan{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(env!("CARGO_BIN_EXE_szb-scan"), &scanner)?;
+    let input = tmp.path().join("mod.lua");
+    std::fs::write(&input, "return true")?;
+    let result = Command::new(scanner).arg(input).output()?;
+    assert!(!result.status.success(), "scan ran without the probe");
+    assert!(result.stdout.is_empty());
+    Ok(())
+}
+
+#[test]
+fn scanner_blocks_direct_worker_start() -> anyhow::Result<()> {
+    let result = Command::new(env!("CARGO_BIN_EXE_szb-scan"))
+        .arg("--worker")
+        .env_remove("SZB_SANDBOX_ACTIVE")
+        .output()?;
+    assert!(!result.status.success());
+    assert!(
+        result.stdout.is_empty(),
+        "worker produced a report outside MXC"
+    );
+    Ok(())
+}
+
+#[test]
+fn scanner_handles_readonly_inputs_and_rejects_bad_archives() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?;
+    let file = root.join("모드 'one'.lua");
+    let folder = root.join("two");
+    std::fs::create_dir(&folder)?;
+    std::fs::write(&file, "return true")?;
+    std::fs::write(folder.join("data.txt"), "hello")?;
+    let scan = || {
+        Command::new(env!("CARGO_BIN_EXE_szb-scan"))
+            .args([&file, &folder])
+            .env("SZB_HOST_SECRET", "sentinel")
+            .output()
+    };
+    let good = scan()?;
+    assert!(
+        good.status.success(),
+        "{}",
+        String::from_utf8_lossy(&good.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&good.stdout)?;
+    assert_eq!(report["result"], "CLEAN");
+    assert_eq!(report["targets"].as_array().unwrap().len(), 2);
+    std::fs::write(folder.join("bad.jar"), "invalid")?;
+    let bad = scan()?;
+    assert!(!bad.status.success());
+    let rejected: serde_json::Value = serde_json::from_slice(&bad.stdout)?;
+    assert_eq!(rejected["max_severity"], "critical");
+    Ok(())
+}
+
+#[test]
+fn scanner_rejects_a_grant_covering_its_own_sandbox() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    std::fs::write(tmp.path().join("file.lua"), "return true")?;
+    let result = Command::new(env!("CARGO_BIN_EXE_szb-scan"))
+        .env("TMPDIR", tmp.path())
+        .env("TMP", tmp.path())
+        .env("TEMP", tmp.path())
+        .arg(tmp.path())
+        .output()?;
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    Ok(())
+}
+
+#[test]
+fn scanner_policy_denies_input_writes_sibling_reads_and_network() -> anyhow::Result<()> {
+    use mxc_sdk::v1::policy::ClipboardPolicy;
+    let (dir, mut opts, _listener) = fixture_setup();
+    let input = dir.path().canonicalize()?.join("batch");
+    std::fs::create_dir(&input)?;
+    let scanner = Path::new(env!("CARGO_BIN_EXE_szb-scan")).canonicalize()?;
+    let probe = probe_exe().canonicalize()?;
+    let mut req = sandbox::scan::request(&probe, &opts, &scanner, std::slice::from_ref(&input))?;
+    let fs = req.filesystem.as_ref().unwrap();
+    assert_eq!(
+        fs.readwrite_paths,
+        [sandbox::utf8(&opts.root.join("allowed"))?]
+    );
+    assert_eq!(
+        fs.readonly_paths,
+        [
+            sandbox::utf8(&opts.root.join("readonly"))?,
+            sandbox::utf8(&probe)?,
+            sandbox::utf8(&scanner)?,
+            sandbox::utf8(&input)?,
+        ]
+    );
+    assert_eq!(req.inherit_default_environment, Some(false));
+    let ui = req.ui.as_ref().unwrap();
+    assert!(ui.disable && !ui.allow_input_injection);
+    assert_eq!(ui.clipboard, ClipboardPolicy::None);
+    let egress = req.network.as_ref().unwrap().egress.as_ref().unwrap();
+    assert_eq!(egress.default, Some(NetworkAction::Deny));
+    assert!(egress.allow.is_none());
+    // Exercise the read-only input itself without adding it to denied_paths.
+    opts.protected_dir = Some(input.clone());
+    req.command = sandbox::quote_command(&probe_argv(&probe, &opts, opts.network_target))?;
+    sandbox::verify(&mut req, TEST_POLICY_HASH)?;
+    assert!(!input.join("evil.txt").exists());
+    Ok(())
+}

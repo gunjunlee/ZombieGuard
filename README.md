@@ -1,8 +1,10 @@
 # ZombieGuard
 
-After [one-time setup · 한국어 / English](doc/PLAY.md), press **Play** in Steam to open **ZombieGuard**. Choose **Play**, **Multiplayer** or **Import saves** (Mac and Linux). Choose **Mods** in the game. For direct solo play, enable **Advanced → Skip launcher in Steam**.
+After [one-time setup · 한국어 / English](doc/PLAY.md), press **Play** in Steam to open **ZombieGuard**. Choose **Play**, **Multiplayer** or **Import saves** (Windows, Mac and Linux). Choose **Mods** in the game. For direct solo play, enable **Advanced → Skip launcher in Steam**.
 
 **로컬 테스트용입니다.** 월드와 설정은 ZombieGuard에 따로 저장됩니다. Steam 친구 초대는 아직 지원하지 않습니다. [배포 및 검증 절차](doc/WORKSHOP.md)와 [플랫폼별 결과](ROADMAP.md)를 확인하세요.
+
+Use the profile selector above **Play** to create or clone a profile with its own installed mods, settings and saves. The default profile keeps your original ZombieGuard data and in-game catalog. [Profile instructions · 한국어 / English](doc/PLAY.md#separate-profiles)
 
 Based on [ZombieBuddy by Zed](https://github.com/zed-0xff/ZombieBuddy/tree/c404342fb616cf1227da3072d4167d90feef5e8d) under [MIT](LICENSE.txt). See [credits](CREDITS.txt) for attribution and changes. The mod ID, Java namespace and [Lua API](doc/LuaAPI.md) remain compatible. Use reviewed mods on a test system. See [security limits](SECURITY.md).
 
@@ -27,6 +29,8 @@ runtime/target/debug/szb-scan /path/to/mod
 runtime/target/debug/szb-launch smoke java/build/jdk25/libs/ZombieBuddy.jar
 runtime/target/debug/szb-launch run java/build/jdk25/libs/ZombieBuddy.jar /path/to/mod
 ```
+
+Keep `szb-launch`, `szb-probe` and `szb-scan` from the same build together. Each scan needs a working sandbox backend (Bubblewrap on Linux). The standalone scanner reads the specified paths directly with read-only access and prints JSON with absolute paths.
 
 Pass individual mod directories with a `mod.info` under the root, `42` or `common`. The launcher scans a read-only snapshot and enables the selected IDs for this session. Java approval still applies. Never pass the upstream agent, your home directory, a Steam library or an entire Workshop collection. Remove legacy Steam agent arguments before switching.
 

@@ -46,7 +46,7 @@ ditto -x -k ZombieGuard-3.0.0-beta3-macos-arm64-local.zip "$out"
 cd ../..
 app="$out/ZombieGuard.app"
 bin="$app/Contents/MacOS/szb-launch"
-python3 "$app/Contents/MacOS/checks/check_game.py"
+python3 "$app/Contents/Resources/checks/check_game.py"
 python3 tests/selector/check.py "$bin"
 open "$app"
 ```
@@ -80,9 +80,31 @@ Steam 연결 후 **플레이**를 누르고 ZombieGuard에서 **세이브 가져
 
 실제 Steam 플레이와 중지, 물리 키보드 입력, 전체 화면 전환, 그래픽 출력과 멀티플레이 접속은 별도 확인이 필요합니다. OS 버전, CPU 종류, 게임 빌드, GPU, 실패한 단계만 기록하고 세이브나 전체 로그는 전달하지 마세요. Windows x64, Windows ARM64, Linux 기본 실행, Proton 결과는 각각 구분합니다.
 
+### Mac 배포 서명과 Apple 공증
+
+Mac마다 한 번 설정합니다. Xcode와 명령줄 도구가 필요합니다. 다음 명령에서 개인 키가 연결된 유효한 **Developer ID Application** 인증서가 하나인지 확인하세요. 인증서 이름 끝 괄호 안의 값이 팀 ID입니다.
+
+```sh
+security find-identity -v -p codesigning
+```
+
+[Apple 계정](https://account.apple.com/)의 **로그인 및 보안 → 앱 암호**에서 [공증용 앱 암호를 발급](https://support.apple.com/ko-kr/102654)하세요. 아래 두 예시 값을 개발자 계정 이메일과 팀 ID로 바꿔 실행하세요. 터미널에 암호 입력 안내가 뜨면 앱 암호를 입력하세요. Apple 계정 로그인 암호를 입력하지 마세요. 암호는 키체인에만 저장하고 스크립트, 명령행 인수, Git에 넣지 마세요.
+
+```sh
+xcrun notarytool store-credentials ZombieGuard --apple-id 'developer@example.com' --team-id 'YOURTEAMID'
+```
+
+최초 비공개 항목을 만들고 해당 ID로 준비한 뒤 **`bash scripts/build-launcher.sh`**를 실행하면 Mac에서는 다음 과정이 자동으로 진행됩니다.
+
+1. 보조 실행 파일 두 개와 앱을 순서대로 Developer ID로 서명합니다. 강화된 런타임과 타임스탬프를 사용합니다.
+2. 서명을 확인하고 서명한 모드 검사기로 임시 Lua 파일을 검사합니다. 통과하면 구독용 앱 ZIP을 Apple에 제출합니다. 공증이 승인될 때까지 기다린 다음 앱에 공증 티켓을 첨부합니다.
+3. 최종 ZIP을 새 폴더에 다시 풀고 서명, 공증 티켓, Gatekeeper 검증을 진행합니다. 통과한 ZIP과 해당 SHA-256을 `build/launcher/`에 남깁니다. 실패 시 기존 배포본을 새 빌드로 착각하지 않도록 빌드 종료 상태를 확인하세요.
+
+공증 거절 시 출력된 제출 ID로 `xcrun notarytool log 제출ID --keychain-profile ZombieGuard`를 실행해 원인을 확인하세요. `--local`과 `--test`는 로컬 임시 서명만 적용하며 Apple에 제출하지 않습니다. 이 빌드 명령은 Steam이나 GitHub에 게시하지 않습니다.
+
 ### 공개 전 확인표
 
-- [ ] [원본 버전의 MIT 고지](https://github.com/zed-0xff/ZombieBuddy/blob/c404342fb616cf1227da3072d4167d90feef5e8d/LICENSE.txt), [모딩 정책 4조](https://projectzomboid.com/blog/modding-policy/), [Steam 약관 6.D](https://store.steampowered.com/subscriber_agreement/#6)를 검토하고 각 구성 요소의 배포 권한을 확인합니다. 창작마당 설명에 원작자와 원본 링크가 있는지 확인합니다.
+- [ ] [원본 버전의 MIT 고지](https://github.com/zed-0xff/ZombieBuddy/blob/c404342fb616cf1227da3072d4167d90feef5e8d/LICENSE.txt), [모딩 정책 4조](https://projectzomboid.com/blog/modding-policy/), [Steam 약관 6.D](https://store.steampowered.com/subscriber_agreement/#6)를 검토하고 각 구성 요소의 배포 권한을 확인합니다. 창작마당 설명에 원작자와 원본 저장소 이름 및 커밋가 있는지 확인합니다.
 - [ ] 창작마당 파일과 앱에 `LICENSE.txt`, `CREDITS.txt`가 있는지 확인합니다. 앱 ZIP의 `THIRD_PARTY.txt`는 현재 플랫폼의 Cargo 의존성에서 자동으로 만듭니다. 별도 라이선스 파일이 없는 패키지는 `licenses/`와 `scripts/launcher_notices.py`의 버전 및 출처를 검토합니다. 자동 검사는 법률 검토를 대신하지 않습니다.
 - [ ] 최종 설치 위치에서 **고급 옵션 → Steam 연결**을 열어 복사한 값을 게임 실행 옵션에 넣습니다. 게임 폴더는 변경하지 않습니다. Steam을 다시 시작한 뒤 **플레이**로 런처를 열고, **실행**으로 게임을 시작합니다. **Steam에서 런처 건너뛰기**를 켜고 다시 시험합니다. 두 경로 모두 게임을 종료한 뒤 Steam이 실행 중 표시를 해제해야 합니다.
 - [ ] 새 Mac 사용자 계정에서 약관을 직접 확인하고 새 캐릭터로 플레이합니다. 게임을 완전히 껐다 켜고 이어하기, 음량, 키, 모드 설정을 확인합니다.
@@ -93,12 +115,21 @@ Steam 연결 후 **플레이**를 누르고 ZombieGuard에서 **세이브 가져
 - [ ] 허가받은 외부 서버에서 입장, 이동, 재접속, 모드 불일치 처리를 검증합니다. 다른 주소와 포트, 네트워크 변경을 시험합니다. 완료 전에는 멀티플레이를 시험 기능으로만 알립니다.
 - [ ] 배포할 커밋으로 자동 검사를 다시 실행하고 실패와 중단 사례를 확인합니다. 게임 권한과 백업 경계, 저작권 고지, 종속성별 라이선스를 검토합니다.
 - [ ] 아래 절차로 비공개 항목을 만든 뒤 실제 구독본으로 실행합니다. 앱과 모드를 함께 업데이트하고 이전 버전으로 되돌리는 절차도 시험합니다.
-- [ ] Mac용 앱에 Developer ID 서명과 [공증](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)을 마치고 최종 ZIP의 해시를 다시 계산합니다. 비공개 저장소 권한이 없는 새 사용자로 다운로드, 압축 해제, 실행을 확인한 후 창작마당 설명에 다운로드 주소를 넣습니다.
+- [ ] Mac 배포 빌드에서 Developer ID 서명과 [공증](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) 검증 및 최종 ZIP 해시 생성이 성공했는지 확인합니다. 비공개 저장소 권한이 없는 새 사용자로 다운로드, 압축 해제, 실행을 확인한 후 창작마당의 배포 안내를 갱신합니다.
 - [ ] Windows와 Linux는 해당 OS에서 실제 게임과 저장, 권한 제한을 확인한 뒤 지원 목록에 추가합니다.
 
 고급 옵션은 기본 Steam 설치본과 같은 `steamapps/common` 아래에 별도로 보관한 `ProjectZomboid-42.22` 형식의 게임 폴더를 표시합니다. 이름의 숫자는 보관할 때 붙인 버전입니다. 설치 폴더에 게임 파일이 있어야 하며, 기본 설치본은 앱을 여는 데 필요합니다. 앱 설정과 선택한 모드 경로는 `~/.zombieguard/launcher.properties`에 보관합니다.
 
-소스 저장소는 비공개입니다. 일반 사용자는 이 저장소의 GitHub Releases에 접근할 수 없습니다. 공개 전 별도의 다운로드 페이지에 운영체제별 ZIP과 SHA-256을 게시하고 `workshop/description.txt`에 링크를 넣으세요. 로그인하지 않은 상태에서 다운로드를 확인하세요.
+앱은 [공개 배포 저장소](https://github.com/gunjunlee/ZombieGuard-Releases/releases)에 올립니다. 소스 저장소는 비공개입니다. 창작마당 설명에는 GitHub에서 검색할 이름을 적어 두었습니다. 설명 첫 줄과 ZIP 이름, 앱 버전은 `java/VERSION`에서 가져옵니다. JAR가 바뀌면 버전도 올리세요. [첫 실행 안내](PLAY.md#처음-실행할-때)를 확인하세요.
+
+### 언어별 창작마당 설명
+
+[한국어 원문](../workshop/description.ko.txt)을 먼저 수정하고 [영어 번역](../workshop/description.en.txt)에 같은 내용을 반영합니다. SteamCMD 업로드에는 영어 설명 한 개가 들어갑니다. 한국어는 Steam 창작마당 항목의 제목 및 설명 편집 화면에서 한국어를 선택해 따로 등록하세요. 버전이나 본문을 바꿀 때마다 아래 명령의 출력 전체를 복사하면 첫 줄에 앱 버전이 포함됩니다.
+
+```sh
+python3 scripts/workshop_meta.py --description ko
+python3 scripts/workshop_meta.py --description en
+```
 
 ## 2. 최초 비공개 항목 생성
 
@@ -120,15 +151,36 @@ python3 scripts/workshop_meta.py --check
 bash scripts/build-launcher.sh
 ```
 
-구독용 ZIP에는 에이전트가 들어 있지 않습니다. 업로드한 JAR와 **바이트 단위로 동일한 파일**을 기준으로 각 OS에서 빌드하세요. 비공개 구독 후 내려받은 JAR로 `ready`와 실제 플레이를 다시 검사하세요. 창작마당의 JAR를 바꾸면 기존 앱이 차단되므로 같은 시점에 맞는 앱을 제공해야 합니다. 공개 전에는 [플랫폼 검증](../ROADMAP.md), 종속성 라이선스 고지, 코드 소유자 검토, 데스크톱 앱 서명과 macOS 공증, 다운로드 경로 및 안내 링크를 확인하세요. 스크립트는 서명, 공개 전환, Git 푸시를 하지 않습니다.
+구독용 ZIP에는 에이전트가 들어 있지 않습니다. 업로드한 JAR와 **바이트 단위로 동일한 파일**을 기준으로 각 OS에서 빌드하세요. 비공개 구독 후 내려받은 JAR로 `ready`와 실제 플레이를 다시 검사하세요. 창작마당의 JAR를 바꾸면 기존 앱이 차단되므로 같은 시점에 맞는 앱을 제공해야 합니다. 공개 전에는 [플랫폼 검증](../ROADMAP.md), 종속성 라이선스 고지, 코드 소유자 검토, 데스크톱 앱 서명과 macOS 공증, 다운로드 경로 및 안내 링크를 확인하세요. Mac 배포 빌드는 Apple 공증까지 진행합니다. 빌드만으로 Steam 공개 범위가 바뀌거나 GitHub에 게시되지는 않습니다.
 
-## 3. 기존 항목 업데이트와 정리
+## 3. 기존 창작마당 항목과 앱 함께 배포하기
 
-변경한 커밋에서 1단계 검사와 모의 실행을 다시 진행합니다. 같은 계정의 같은 항목인지 창작마당에서 확인하고 `--update`에 그 ID를 직접 지정하세요. 아래 숫자는 예시입니다. 기존 항목에 대한 VDF에는 공개 범위 필드가 없습니다. 이미 공개된 항목의 업데이트는 구독자에게 전달될 수 있습니다.
+최초 비공개 항목을 만든 다음부터 사용합니다. 해당 항목을 구독하고 Steam을 켜 두세요. 공개 배포 저장소에 쓰기 권한이 있는 계정으로 GitHub CLI에 로그인하세요. Steam 인증은 로컬 SteamCMD에서만 합니다. 창작마당 공개 범위는 바뀌지 않습니다. **비공개 항목이라도 성공하면 앱 ZIP은 공개됩니다.**
 
-```sh
-python3 scripts/upload_workshop.py --steamcmd "$STEAMCMD" --account "$STEAM_USER" --update 1234567890
-bash scripts/build-launcher.sh
+1. 검토가 끝난 커밋에서 1단계 검사를 진행하고 각 운영체제에서 `python3 scripts/prepare_workshop.py`와 `bash scripts/build-launcher.sh`를 실행하세요. 동일한 JAR를 쓰고 서명, 공증, 최종 해시 갱신 및 실기기 검증을 마치세요. Mac 서명과 공증은 빌드 때 자동으로 완료합니다. Windows 서명은 별도로 진행하세요.
+2. 배포할 버전의 구독용 ZIP과 각각의 `.zip.sha256`을 한 곳에 모으세요. 아래는 Mac에서 두 플랫폼을 배포하는 예입니다. 실제 Steam 라이브러리와 검증한 파일만 지정하세요. 명령에 포함한 플랫폼만 게시됩니다.
+3. 모의 실행에서 대상 ID와 버전, 전체 파일 목록을 확인하세요. 같은 버전의 릴리스는 덮어쓰지 않습니다.
+
+```bash
+ITEM=$(cat workshop/item_id.txt)
+VERSION=$(cat java/VERSION)
+SUB="$HOME/Library/Application Support/Steam/steamapps/workshop/content/108600/$ITEM"
+ZIPS=("build/launcher/ZombieGuard-$VERSION-macos-arm64.zip" "build/launcher/ZombieGuard-$VERSION-windows-x86_64.zip")
+python3 scripts/release.py --update "$ITEM" "${ZIPS[@]}"
+```
+
+실제 배포 명령은 다음과 같습니다. 2단계에서 설정한 SteamCMD 경로와 계정명을 사용합니다.
+
+```bash
+python3 scripts/release.py --update "$ITEM" --subscription "$SUB" --steamcmd "$STEAMCMD" --account "$STEAM_USER" --publish "${ZIPS[@]}"
+```
+
+보안 기준 검사 후 GitHub 초안을 만들고 모든 첨부 파일의 SHA-256을 대조합니다. 이후 SteamCMD로 기존 항목을 갱신합니다. 최대 5분 동안 로컬 구독본의 배포 파일들이 준비본과 일치하기를 기다리고 초안과 첨부 파일을 다시 확인한 뒤 공개합니다. 두 서비스의 반영 시점은 다릅니다. Steam 다운로드가 진행되는 동안 구버전 앱이 일시적으로 차단될 수 있습니다. 설명만 바뀌었다면 해당 문구가 반영됐는지 Steam에서 직접 확인하세요.
+
+업로드 결과가 불분명하면 Steam 항목과 GitHub 초안을 먼저 확인하세요. **Steam 업데이트에 성공했고 GitHub 초안이 완전한 경우** 아래 명령으로 구독본을 다시 확인하고 공개합니다. Steam에 다시 업로드하지 않습니다. 초안이 불완전하면 공개하지 말고 누락된 파일을 먼저 확인하세요.
+
+```bash
+python3 scripts/release.py --update "$ITEM" --subscription "$SUB" --resume "${ZIPS[@]}"
 ```
 
 업로드 결과, 공개 범위, 구독본 및 앱 검증이 끝난 뒤에만 아래 명령으로 준비 폴더를 정리하세요. 소스, 앱 ZIP, 구독 폴더는 유지됩니다.
