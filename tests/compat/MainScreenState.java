@@ -60,7 +60,8 @@ public final class MainScreenState {
             checkText("done.txt", "done");
             checkText("media/settings.txt", "private");
             checkText("shell.txt", "shell");
-            if (Files.exists(Path.of("media/remove.txt")))
+            if (Files.exists(Path.of("media/remove.txt")) || Files.exists(Path.of("media/omit.txt"))
+                    || Files.exists(Path.of("zombieguard.remove")))
                 throw new AssertionError("deleted file returned in game session");
             engine += "Shell";
         } else if (!engine.isEmpty() && !Files.readString(Path.of("media/settings.txt")).equals("original"))

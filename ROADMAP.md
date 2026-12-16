@@ -2,7 +2,7 @@
 
 ## Windows shell verification · 2026-12-16
 
-In Actions run 49730506802, Windows 11 ARM64 with Zulu 25.0.5+1.2 failed the synthetic game’s combined shell file assertion. No licensed game, bundled game JVM or GPU was used. The x64 build passed but did not run this isolation probe. Check the recorded file changes and deletions separately from the game view on the next run. The revised fixture passed on macOS arm64.
+In Actions run 49730506802, Windows 11 ARM64 with Zulu 25.0.5+1.2 failed the synthetic game’s combined shell file assertion. No licensed game, bundled game JVM or GPU was used. The x64 build passed but did not run this isolation probe. Run 49732552190 reported one successful copy, then access denied at CMD deletion. The revised fixture tests profile exclusions via zombieguard.remove without expanding Windows permissions. Unix also tests direct shell deletion. The revised fixture passed on macOS arm64.
 
 ## Private game installations and native shell · 2026-12-16
 

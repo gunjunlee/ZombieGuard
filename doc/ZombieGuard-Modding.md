@@ -9,6 +9,7 @@
 - **Lua와 리소스**만 쓰면 일반 창작마당 모드로 배포하세요. Java 의존성을 추가할 필요가 없습니다.
 - **Java로 게임 메서드를 수정**한다면 아래의 `@Patch` 패키지를 배포하세요. ZombieGuard가 로더를 제공합니다. 로더의 모드 ID는 `ZombieBuddy`입니다. 같은 프로필에서 원본 로더를 함께 켜지 마세요.
 - **별도 설치기**가 필요하면 파일 배치와 설정 생성만 맡기세요. 이름 있는 프로필에서 사용자가 설치 파일을 고르면 해당 폴더 전체가 읽기 전용 `MOD_DIR`로 복사됩니다. 작업 위치는 임시 게임 사본 `GAME_DIR`입니다. 제한 모드는 단순 파일 명령만 처리합니다. 실제 셸은 macOS·Linux에서 Bash, Windows에서 CMD를 사용합니다. 대화형 입력, 다운로드, Python 실행 환경, 게임 JAR 및 네이티브 라이브러리 교체를 전제로 하지 마세요. `zombieguard.args`에는 `-Dzg.mod.*` 속성만 추가할 수 있습니다.
+- 셸 설치 후 해당 프로필에서만 파일을 제외하려면 게임 사본 루트의 `zombieguard.remove`에 기존 데이터 파일의 상대 경로를 UTF-8로 한 줄에 하나씩 적으세요. Windows에서 `del`이 거부되면 `>zombieguard.remove echo media/old.txt`로 지정할 수 있습니다. 원본은 유지됩니다.
 
 ### 첫 Java 모드
 
@@ -32,6 +33,7 @@ This guide applies to the accompanying release. The example targets Project Zomb
 - Ship Lua and media through the Workshop without adding a Java dependency.
 - For Java method changes, package `@Patch` classes as shown below. ZombieGuard provides the loader under the mod ID `ZombieBuddy`. Leave the original loader disabled.
 - Keep installers limited to placing files and writing settings. A named profile copies the selected script’s whole directory into read-only `MOD_DIR` and runs it in a temporary game copy, `GAME_DIR`. Restricted mode supports simple file operations. Script mode uses Bash on macOS and Linux or CMD on Windows. Avoid dependencies on interactive input, downloads, Python, or replacing game JARs or native libraries. Only append `-Dzg.mod.*` properties to `zombieguard.args`.
+- To exclude files only from this profile after shell installation, list existing data files in `zombieguard.remove` at the game copy root. Use UTF-8 and one relative path per line. On Windows, use `>zombieguard.remove echo media/old.txt` when CMD denies `del`. The original files remain intact.
 
 ### Build and verify a Java mod
 

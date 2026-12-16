@@ -107,6 +107,7 @@ def check_profiles(base, exe, env, guard, home):
     speed = toys / "Speed/install.bat"
     (work / "media/settings.txt").write_text("original")
     (work / "media/remove.txt").write_text("remove")
+    (work / "media/omit.txt").write_text("omit")
     invoke(a, "install-script", camera)
     invoke(b, "install-script", speed)
     invoke(both, "copy-profile", a, "environment")
@@ -132,8 +133,8 @@ if defined SZB_HOST_SECRET exit /b 12
 if not exist media\settings.txt exit /b 13
 for %%F in (settings) do copy /B /Y "%MOD_DIR%\input.txt" "media\%%F.txt"
 if errorlevel 1 exit /b 14
-del /F /Q "media\remove.txt"
-if exist "media\remove.txt" exit /b 15
+>zombieguard.remove echo media/remove.txt
+>>zombieguard.remove echo media/omit.txt
 >shell.txt echo shell
 """
     else:
@@ -143,6 +144,7 @@ test -z "${{SZB_HOST_SECRET:-}}"
 test "$(cat media/settings.txt)" = original
 for f in settings; do cp "$MOD_DIR/input.txt" "media/$f.txt"; done
 rm media/remove.txt
+echo media/omit.txt > zombieguard.remove
 printf 'shell' > shell.txt
 """
     script.write_text(recipe)
@@ -158,7 +160,12 @@ printf 'shell' > shell.txt
         actual = (step / "files" / name).read_bytes()
         assert actual.strip() == value, (name, actual[:80])
     removed = [Path(name) for name in json.loads((step / "removed.json").read_bytes())]
-    assert removed == [Path("media/remove.txt")], removed
+    assert removed == [Path("media/omit.txt"), Path("media/remove.txt")], removed
+    assert not (step / "files/zombieguard.remove").exists()
+    assert (work / "media/omit.txt").read_text() == "omit"
+    for invalid in ("../outside.txt", "projectzomboid.jar", "zombieguard.args", "missing.txt"):
+        script.write_text(f">zombieguard.remove echo {invalid}\n")
+        invoke(a, "shell", script, ok=False)
     plan.write_text(f"FROM {'0' * 64}\nRUN {script.name}\n")
     invoke(a, "shell", plan, ok=False)
     plan.write_text("FROM game\nRUN ../not-a-script.sh\n")

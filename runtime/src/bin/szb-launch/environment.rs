@@ -435,7 +435,29 @@ pub(super) fn install(profile: &Profile, path: &Path, shell: bool) -> Result<()>
         sandbox::scan::install(&workspace, script.to_owned())?;
     }
     let mut previous = files(&before, false)?;
-    let current = files(&dest, true)?;
+    let mut current = files(&dest, true)?;
+    // MXC can deny CMD deletion. Exclude only known data files from the
+    // profile overlay, without issuing a host deletion for a supplied path.
+    let manifest = Path::new("zombieguard.remove");
+    if shell && let Some(path) = current.remove(manifest) {
+        ensure!(
+            !previous.contains_key(manifest),
+            "reserved removal manifest"
+        );
+        let mut list = String::new();
+        open_regular(&path)?.take(65537).read_to_string(&mut list)?;
+        ensure!(list.len() <= 65536, "removal manifest too large");
+        for line in list.lines() {
+            let key = Path::new(line);
+            change_allowed(key)?;
+            ensure!(
+                key != Path::new("zombieguard.args")
+                    && previous.contains_key(key)
+                    && current.remove(key).is_some(),
+                "expected an existing game data file"
+            );
+        }
+    }
     let count = steps(&env)?.len();
     let step = env.join(format!("steps/{count:04}"));
     let delta = step.join("files");
@@ -474,6 +496,9 @@ pub(super) fn install(profile: &Profile, path: &Path, shell: bool) -> Result<()>
         fs::create_dir_all(target.parent().unwrap())?;
         copy_file(&path, &target)?;
         changed = true;
+    }
+    for key in previous.keys() {
+        change_allowed(key)?;
     }
     let removed: Vec<_> = previous.into_keys().collect();
     if !changed && removed.is_empty() {
