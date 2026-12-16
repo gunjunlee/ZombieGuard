@@ -1,5 +1,9 @@
 # Verification and remaining work
 
+## Windows shell verification · 2026-12-16
+
+In Actions run 49730506802, Windows 11 ARM64 with Zulu 25.0.5+1.2 failed the synthetic game’s combined shell file assertion. No licensed game, bundled game JVM or GPU was used. The x64 build passed but did not run this isolation probe. Check the recorded file changes and deletions separately from the game view on the next run. The revised fixture passed on macOS arm64.
+
 ## Private game installations and native shell · 2026-12-16
 
 Based on `4b14959`. macOS 26.5.2 (25F84), arm64 Apple M4 Pro, Metal 4, OpenGL 2.1 Metal 90.5, PZ 42.23.0 (bda9fe80f6), Steam 27379912, bundled JVM and Temurin 25.0.5.1. The local test ZIP passed probe, ready, smoke, rendering, fresh world, Continue and all three selector sessions. A two-step Bash recipe installed and checked a disposable rendering mod in a private profile. With Camera and Speed added, game logs showed the renderer and Camera loading. The driver recorded 90 frames in profile storage. As in the comparison run, the log contained six font errors and two fluid container errors. The getFileWriter fixture triggered a High scanner finding. No user saves or approvals were used.

@@ -18,6 +18,11 @@ public final class MainScreenState {
         }
     }
 
+    private static void checkText(String file, String expected) throws Exception {
+        String actual = Files.readString(Path.of(file)).strip();
+        if (!expected.equals(actual)) throw new AssertionError(file + " expected " + expected + " got " + actual);
+    }
+
     private static void verify(Path cache) throws Exception {
         Path save = cache.resolve("Saves/Sandbox/내 월드/check.txt");
         Path options = cache.resolve("options.ini");
@@ -52,11 +57,11 @@ public final class MainScreenState {
             }
         }
         if (Files.exists(Path.of("shell.txt"))) {
-            if (!Files.readString(Path.of("done.txt")).strip().equals("done")
-                    || !Files.readString(Path.of("media/settings.txt")).strip().equals("private")
-                    || Files.exists(Path.of("media/remove.txt"))
-                    || !Files.readString(Path.of("shell.txt")).strip().equals("shell"))
-                throw new AssertionError("private shell installation");
+            checkText("done.txt", "done");
+            checkText("media/settings.txt", "private");
+            checkText("shell.txt", "shell");
+            if (Files.exists(Path.of("media/remove.txt")))
+                throw new AssertionError("deleted file returned in game session");
             engine += "Shell";
         } else if (!engine.isEmpty() && !Files.readString(Path.of("media/settings.txt")).equals("original"))
             throw new AssertionError("profile changed with Steam source");

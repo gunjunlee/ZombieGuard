@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def profile_command(exe, env, key, *args, ok=True):
     proc = subprocess.run([exe, "--profile", key, *args], env=env, capture_output=True, timeout=120)
     if (proc.returncode == 0) != ok:
-        raise AssertionError((args[0], proc.returncode, proc.stderr[-500:]))
+        raise AssertionError((args[0], proc.returncode, proc.stdout[-500:], proc.stderr[-500:]))
     return proc.stdout.strip().decode("ascii")
 
 
@@ -130,9 +130,11 @@ def check_profiles(base, exe, env, guard, home):
 if exist "{secret}" exit /b 11
 if defined SZB_HOST_SECRET exit /b 12
 if not exist media\settings.txt exit /b 13
-for %%F in (settings) do copy /Y "%MOD_DIR%\input.txt" "media\%%F.txt"
-del media\remove.txt
-echo shell>shell.txt
+for %%F in (settings) do copy /B /Y "%MOD_DIR%\input.txt" "media\%%F.txt"
+if errorlevel 1 exit /b 14
+del /F /Q "media\remove.txt"
+if exist "media\remove.txt" exit /b 15
+>shell.txt echo shell
 """
     else:
         recipe = f"""set -eu
@@ -146,11 +148,17 @@ printf 'shell' > shell.txt
     script.write_text(recipe)
     plan = package / "Zombiefile.zg"
     finish = package / ("finish.cmd" if os.name == "nt" else "finish.sh")
-    finish.write_text("if not exist shell.txt exit /b 1\necho done>done.txt" if os.name == "nt"
+    finish.write_text("if not exist shell.txt exit /b 1\n>done.txt echo done" if os.name == "nt"
                       else "test -f shell.txt\nprintf done > done.txt")
     digest = hashlib.sha256((work / "projectzomboid.jar").read_bytes()).hexdigest()
     plan.write_text(f"FROM {digest}\nRUN {script.name}\nRUN {finish.name}\n")
     invoke(a, "shell", plan)
+    step = profiles / a / "environment/steps/0001"
+    for name, value in [("shell.txt", b"shell"), ("done.txt", b"done"), ("media/settings.txt", b"private")]:
+        actual = (step / "files" / name).read_bytes()
+        assert actual.strip() == value, (name, actual[:80])
+    removed = [Path(name) for name in json.loads((step / "removed.json").read_bytes())]
+    assert removed == [Path("media/remove.txt")], removed
     plan.write_text(f"FROM {'0' * 64}\nRUN {script.name}\n")
     invoke(a, "shell", plan, ok=False)
     plan.write_text("FROM game\nRUN ../not-a-script.sh\n")
