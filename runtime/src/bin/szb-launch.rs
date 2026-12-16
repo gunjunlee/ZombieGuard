@@ -57,9 +57,41 @@ fn main() -> ExitCode {
     match launch(&args) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
+            #[cfg(windows)]
+            if args.is_empty() || args.first().is_some_and(|arg| arg == "steam") {
+                startup_error(&format!("{error:#}"));
+            }
             eprintln!("ZombieGuard blocked: {error:#}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(windows)]
+fn startup_error(reason: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MB_ICONERROR, MB_SETFOREGROUND, MessageBoxW,
+    };
+    let hint = if reason.contains("SZB_GAME_DIR")
+        || reason.contains("steamapps") && reason.contains("game install")
+    {
+        "Steam 설정 → 저장 공간에서 Project Zomboid 설치 폴더와 드라이브 연결을 확인하세요.\nCheck the game library in Steam Settings → Storage."
+    } else if reason.contains("launcher UI") {
+        "ZIP 전체를 새 폴더에 풀고 다시 실행하세요.\nExtract the entire ZIP into a new folder."
+    } else if reason.contains("ASCII") || reason.contains("Windows JVM path") {
+        "앱을 영문 경로에 풀어 실행하세요.\nExtract the app to an ASCII-only path."
+    } else {
+        "Steam에서 게임 파일 무결성을 확인하세요.\nVerify the game files in Steam."
+    };
+    let message: Vec<_> = format!("{hint}\n\n{reason}\0").encode_utf16().collect();
+    // SAFETY: both strings are NUL terminated and live throughout this synchronous call.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            message.as_ptr(),
+            windows_sys::w!("ZombieGuard"),
+            MB_ICONERROR | MB_SETFOREGROUND,
+        );
     }
 }
 
@@ -173,6 +205,26 @@ fn launcher(steam: bool) -> Result<u8> {
         use std::os::unix::process::CommandExt;
         return Err(cmd.exec().into());
     }
+    #[cfg(windows)]
+    {
+        use std::io::Read;
+        let mut child = cmd
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .context("starting the bundled JVM")?;
+        let mut stderr = child.stderr.take().context("launcher diagnostics")?;
+        let mut detail = Vec::new();
+        stderr.by_ref().take(2048).read_to_end(&mut detail)?;
+        std::io::copy(&mut stderr, &mut std::io::sink())?;
+        let status = child.wait()?;
+        ensure!(
+            status.success(),
+            "Java launcher: {status}\n{}",
+            String::from_utf8_lossy(&detail)
+        );
+        Ok(0)
+    }
+    #[cfg(not(windows))]
     Ok(if cmd.status()?.success() { 0 } else { 1 })
 }
 

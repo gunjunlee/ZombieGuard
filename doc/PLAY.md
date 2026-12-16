@@ -4,6 +4,8 @@
 
 기존 월드로 시작하려면 Windows, Mac, Linux에서 **세이브 가져오기**를 누르세요. 복사가 끝나면 **실행 → 불러오기**에서 월드를 고르세요. 그다음부터는 게임에서 **이어하기**를 누르면 됩니다.
 
+Steam의 **설정 → 저장 공간**에 등록한 다른 드라이브와 외장 디스크도 자동으로 확인합니다. 앱을 열기 전에 디스크를 연결하세요. Windows에서 실행 오류가 뜨면 ZIP 전체를 새 폴더에 풀고 Steam에서 게임 파일 무결성을 확인하세요.
+
 ## 처음 쓰는 경우
 
 1. Steam에서 Project Zomboid를 설치하고 게임을 종료하세요. 창작마당에서 ZombieGuard를 구독하고 다운로드가 끝날 때까지 기다리세요. 이름이 `-local.zip`으로 끝나는 테스트용 앱은 구독이 필요 없습니다.
@@ -116,6 +118,8 @@ Windows에서는 `%USERPROFILE%\Zomboid`에서 읽습니다. 백업 경로의 `~
 - Apple Silicon Mac에서 게임 42.23으로 시험한 버전입니다. Windows와 Linux에서 실제 플레이는 아직 확인하지 못했습니다.
 
 ## English
+
+ZombieGuard checks additional libraries registered in **Steam → Settings → Storage**. Connect external drives before opening the app. On Windows, if startup fails, extract the entire ZIP into a new folder and verify the game files in Steam.
 
 **Press Play in Steam to open ZombieGuard after one-time setup.** Click Play to start the game, or Import saves to bring in an existing world on Windows, Mac or Linux. Your original game saves stay separate.
 

@@ -1,5 +1,11 @@
 # Verification and remaining work
 
+## Steam library discovery · 2026-12-16
+
+A user reported that the extracted Windows x86_64 test app exited without a window with the game on another drive. The old discovery code checked only the default directory. The Windows GUI launcher now reports startup failures in a native dialog. Both Windows PE builds passed import inspection and MSVC Clippy. No Windows desktop, game version, JVM or GPU was available to confirm the user’s exact failure.
+
+On macOS 26.5.2 (25F84), M4 Pro ARM64, Metal 4, Steam 27379912, PZ 42.23.0, bundled JVM 25.0.5.1, a temporary Steam root referencing a secondary library found the actual game and passed packaged readiness. Packaged Linux x86_64 (Ubuntu 22.04) and ARM64 (Debian 12) discovered synthetic installations on secondary paths with Korean characters and spaces. No Linux game, JVM or GPU was used. All five test ZIP checksums passed. Local tests passed 110 Python, 82 Rust (one ignored helper exercised by its parent), two sandbox JVM cases and 152 protected file checks.
+
 ## Settings-only restore and test packages · 2026-12-16
 
 macOS 26.5.2 (25F84), ARM64 M4 Pro, Metal 4, PZ 42.23.0 (bda9fe80f6), Steam 27379912, bundled JVM 25.0.5.1, Temurin 25.0.5.1, Rust 1.95. Local tests passed 110 Python, 80 Rust and two explicit sandbox JVM cases. One ignored Rust UDP helper ran via its parent. The profile tests retained newer world data through settings undo and redo and rejected a corrupted settings snapshot. All 152 contract hashes passed. The extracted Mac build passed strict signature verification, isolation probe, ready, play-smoke, render-test and temporary world creation and continuation. Three selector sessions listed 136 entries, toggled a dependency on and off, and verified persistence. The test driver uses getFileWriter and triggered one High scanner finding per run.

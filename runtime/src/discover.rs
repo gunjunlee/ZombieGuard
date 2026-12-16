@@ -16,21 +16,107 @@ pub struct GameInstall {
 }
 
 pub fn discover_game() -> Result<GameInstall> {
-    let root = match std::env::var_os("SZB_GAME_DIR") {
-        Some(path) => PathBuf::from(path),
-        None => {
-            #[cfg(target_os = "macos")]
-            let path = PathBuf::from(std::env::var("HOME")?).join("Library/Application Support/Steam/steamapps/common/ProjectZomboid/Project Zomboid.app/Contents");
-            #[cfg(target_os = "linux")]
-            let path = PathBuf::from(std::env::var("HOME")?)
-                .join(".local/share/Steam/steamapps/common/ProjectZomboid");
-            #[cfg(windows)]
-            let path = PathBuf::from(std::env::var("ProgramFiles(x86)")?)
-                .join("Steam/steamapps/common/ProjectZomboid");
-            path
+    if let Some(path) = std::env::var_os("SZB_GAME_DIR") {
+        return inspect(Path::new(&path));
+    }
+    #[cfg(windows)]
+    let roots = {
+        use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+        let mut roots = Vec::new();
+        if let Ok(key) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(r"Software\Valve\Steam")
+            && let Ok(path) = key.get_value::<std::ffi::OsString, _>("SteamPath")
+        {
+            roots.push(PathBuf::from(path));
         }
+        if let Some(dir) = std::env::var_os("ProgramFiles(x86)") {
+            roots.push(PathBuf::from(dir).join("Steam"));
+        }
+        roots
     };
-    inspect(&root)
+    #[cfg(not(windows))]
+    let home =
+        PathBuf::from(std::env::var_os("HOME").ok_or_else(|| anyhow::anyhow!("missing HOME"))?);
+    #[cfg(target_os = "macos")]
+    let roots = [home.join("Library/Application Support/Steam")];
+    #[cfg(target_os = "linux")]
+    let roots = [
+        home.join(".local/share/Steam"),
+        home.join(".steam/steam"),
+        home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
+    ];
+    discover_in(&roots)
+}
+
+fn game_root(library: &Path) -> PathBuf {
+    let path = library.join("steamapps/common/ProjectZomboid");
+    #[cfg(target_os = "macos")]
+    let path = path.join("Project Zomboid.app/Contents");
+    path
+}
+
+fn local_library(path: &Path) -> bool {
+    #[cfg(windows)]
+    if !matches!(path.components().next(), Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_)))
+    {
+        return false;
+    }
+    path.is_absolute()
+        && !path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+}
+
+fn vdf_paths(text: &str) -> impl Iterator<Item = PathBuf> + '_ {
+    text.lines().filter_map(|line| {
+        let value = line.trim().strip_prefix("\"path\"")?.trim();
+        let path = value.strip_prefix('"')?.strip_suffix('"')?;
+        if path.contains('"') || path.chars().any(char::is_control) {
+            return None;
+        }
+        Some(PathBuf::from(path.replace(r"\\", r"\")))
+    })
+}
+
+fn discover_in(roots: &[PathBuf]) -> Result<GameInstall> {
+    use std::io::Read;
+    let mut libraries = Vec::new();
+    for root in roots.iter().filter(|p| local_library(p)) {
+        libraries.push(root.clone());
+        for name in ["steamapps/libraryfolders.vdf", "config/libraryfolders.vdf"] {
+            let Ok(file) = crate::integrity::open_regular(&root.join(name)) else {
+                continue;
+            };
+            let mut text = String::new();
+            if file.take(1024 * 1024).read_to_string(&mut text).is_ok() {
+                libraries.extend(vdf_paths(&text).filter(|p| local_library(p)));
+            }
+        }
+    }
+    let mut incomplete = None;
+    for library in libraries {
+        let root = game_root(&library);
+        // A registered secondary library must also contain Steam's record for this game.
+        if !root.is_dir()
+            || (!roots.contains(&library)
+                && require_regular_file(
+                    &library.join("steamapps/appmanifest_108600.acf"),
+                    "Steam manifest",
+                )
+                .is_err())
+        {
+            continue;
+        }
+        match inspect(&root) {
+            Ok(game) => return Ok(game),
+            Err(error) => {
+                incomplete.get_or_insert(error);
+            }
+        }
+    }
+    if let Some(error) = incomplete {
+        return Err(error);
+    }
+    bail!("Project Zomboid was not found in Steam libraries (set SZB_GAME_DIR)")
 }
 
 fn inspect(root: &Path) -> Result<GameInstall> {
@@ -108,6 +194,73 @@ pub fn parse_acf_build_id(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_steam_drive_paths() {
+        let paths: Vec<_> = vdf_paths(
+            r#"
+            "path"    "D:\\SteamLibrary"
+            "label"   "unrelated"
+            "path"    "E:\\게임 폴더\\Steam"
+            "path"    "unclosed
+        "#,
+        )
+        .collect();
+        assert_eq!(
+            paths,
+            [
+                PathBuf::from(r"D:\SteamLibrary"),
+                PathBuf::from(r"E:\게임 폴더\Steam")
+            ]
+        );
+        assert!(!local_library(Path::new("relative/Steam")));
+        #[cfg(windows)]
+        assert!(!local_library(Path::new(r"\\host\share")));
+    }
+
+    #[test]
+    fn finds_game_on_registered_secondary_drive() -> Result<()> {
+        use std::fs;
+        let tmp = tempfile::tempdir()?;
+        let primary = tmp.path().join("Steam");
+        let library = tmp.path().join("게임 SteamLibrary");
+        let root = game_root(&library);
+        fs::create_dir_all(primary.join("steamapps"))?;
+        fs::create_dir_all(game_root(&primary))?; // Incomplete old installation.
+        let (java, native, work) = match std::env::consts::OS {
+            "macos" => (
+                if cfg!(target_arch = "aarch64") {
+                    "PlugIns/jre-aarch64/Contents/Home/bin/java"
+                } else {
+                    "PlugIns/jre-x86_64/Contents/Home/bin/java"
+                },
+                "Java",
+                root.join("Java"),
+            ),
+            "windows" => ("jre64/bin/java.exe", "win64", root.clone()),
+            _ => ("jre64/bin/java", "linux64", root.clone()),
+        };
+        fs::create_dir_all(root.join(native))?;
+        fs::create_dir_all(work.join("media"))?;
+        fs::create_dir_all(root.join(java).parent().unwrap())?;
+        fs::write(root.join(java), "test")?;
+        fs::write(work.join("projectzomboid.jar"), "test")?;
+        let path = library.to_string_lossy().replace('\\', r"\\");
+        fs::write(
+            primary.join("steamapps/libraryfolders.vdf"),
+            format!("\"path\"\t\"{path}\"\r\n"),
+        )?;
+        let roots = [primary];
+        assert!(discover_in(&roots).is_err());
+        fs::write(
+            library.join("steamapps/appmanifest_108600.acf"),
+            "\"buildid\" \"12345\"\n",
+        )?;
+        let game = discover_in(&roots)?;
+        assert_eq!(game.root, root.canonicalize()?);
+        assert_eq!(game.steam_build_id.as_deref(), Some("12345"));
+        Ok(())
+    }
 
     #[test]
     fn parses_steam_build_id() {
