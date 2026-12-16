@@ -23,6 +23,17 @@ The licensed check builds the agent, executes the Java suites and runs an isolat
 
 For an unattended desktop run, close the game and run `bash scripts/build-launcher.sh --test` after the [one-time setup](doc/WORKSHOP.md). It tests the launcher, builds and extracts a local ZIP, checks game startup, saves a temporary world and continues it in a fresh process. CI uses synthetic inputs only.
 
+### Local macOS checks
+
+Use a clean feature branch and a logged-in Mac desktop with Rust 1.95, JDK 25 and a C compiler. Review the commit before running it locally. Never run untrusted PRs on a personal Mac.
+
+- `./ci-macos` tests a temporary copy of the committed tree without pushing or reporting.
+- `./ci-macos --push` runs the checks, pushes that exact commit to the current feature branch on origin, then records the result with the repository owner's GitHub CLI account. Use this before opening a PR or updating one.
+- `./ci-macos --record` tests and reports an already pushed commit. A running workflow does not recheck a late report. Use a full rerun to evaluate it again.
+
+The PR checks the latest owner status for its head and compares the tested tree to the merge tree. Only an exact match on a same-repository PR skips the three hosted Mac jobs. The status is an owner assertion, not hardware attestation. Missing reports, forks and changed trees use hosted Macs. Manual and weekly runs include Metal. Protected master relies on the required PR checks instead of repeating CI on push. Linux and Windows still need Actions capacity.
+
+
 ```sh
 runtime/target/debug/szb-launch discover
 runtime/target/debug/szb-scan /path/to/mod
