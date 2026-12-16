@@ -27,6 +27,7 @@ import me.zed_0xff.zombie_buddy.Utils;
 import imgui.ImColor;
 import imgui.ImDrawList;
 import imgui.ImGui;
+import me.zed_0xff.zombie_buddy.ZBSVerifier;
 import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiMouseCursor;
@@ -367,7 +368,8 @@ final class ImguiApprovalDialog {
             return !Utils.isBlank(e.zbs.notice()) ? e.zbs.notice() : e.zbs.authorSteamId().toString();
         }
         if (e.zbs.invalid()) {
-            return "No";
+            return ZBSVerifier.UNSIGNED_NOTICE.equals(e.zbs.notice())
+                    ? "Unsigned (Advanced)" : "Invalid signature";
         }
         if (e.zbs.unsigned()) {
             return "(unsigned)";
@@ -489,7 +491,7 @@ final class ImguiApprovalDialog {
             return;
         }
         if (e.zbs.invalid()) {
-            cellCenteredTextColored(1.0f, 0.25f, 0.25f, 1.0f, "Invalid signature");
+            cellCenteredTextColored(1.0f, 0.25f, 0.25f, 1.0f, authorText(e));
             if (!Utils.isBlank(e.zbs.notice())) {
                 showTooltipIfHovered(e.zbs.notice()); // should be called after text draw
             }
@@ -560,6 +562,8 @@ final class ImguiApprovalDialog {
             if (clickableCheckboxValue("##allow-yes-" + index, allow[index].get(), "Yes", ALLOW_CHECK_MARK)) {
                 allow[index].set(true);
             }
+            String notice = entries.get(index).zbs.notice();
+            if (!interactive && ZBSVerifier.UNSIGNED_NOTICE.equals(notice)) showTooltipIfItemRectHovered(notice);
             ImGui.sameLine();
             if (clickableCrossCheckbox("##allow-no-" + index, !allow[index].get(), "No")) {
                 allow[index].set(false);

@@ -62,6 +62,12 @@ public class Agent {
             }
         }
 
+        // XInputUap releases Windows.Gaming.Input objects at process detach.
+        // Load their provider before GLFW so it remains available through cleanup.
+        if ("windows-appcontainer".equals(System.getenv("SZB_SANDBOX_BACKEND"))) {
+            System.load(Path.of(System.getenv("SystemRoot"), "System32", "Windows.Gaming.Input.dll").toString());
+        }
+
         if (System.getProperty("os.name").startsWith("Mac")) {
             Callbacks.onDisplayCreate.register(MacGameWindow::install);
         }

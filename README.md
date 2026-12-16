@@ -1,6 +1,6 @@
 # ZombieGuard
 
-After [one-time setup · 한국어 / English](doc/PLAY.md), press **Play** in Steam to open **ZombieGuard**. Choose **Play**, **Multiplayer** or **Import saves** (Windows, Mac and Linux). Choose **Mods** in the game. For direct solo play, enable **Advanced → Skip launcher in Steam**.
+After [one-time setup · 한국어 / English](doc/PLAY.md), press **Play** in Steam to open **ZombieGuard**. Choose **Play** or **Import saves**. Windows 10 and 11 use experimental offline AppContainer isolation. Multiplayer and native shell installation are available only on macOS and Linux. Choose **Mods** in the game. For direct solo play, enable **Advanced → Skip launcher in Steam**.
 
 **로컬 테스트용입니다.** 월드와 설정은 ZombieGuard에 따로 저장됩니다. Steam 친구 초대는 아직 지원하지 않습니다. [배포 및 검증 절차](doc/WORKSHOP.md)와 [플랫폼별 결과](ROADMAP.md)를 확인하세요.
 
@@ -21,7 +21,20 @@ bash scripts/compat-check.sh
 
 The licensed check builds the agent, executes the Java suites and runs an isolated game initialization smoke test. A missing sandbox, failed probe or scan error blocks startup. See [the maintenance guide](AGENTS.md) for tests without game files.
 
+On a configured Mac, `./deploy --local` builds test ZIPs for this Mac, Windows and Linux without publishing. See [cross-build setup](doc/WORKSHOP.md). Extract the entire `-local.zip` for your OS and CPU. The bundled loader works before Workshop publication. A licensed game installation is required.
+
 For an unattended desktop run, close the game and run `bash scripts/build-launcher.sh --test` after the [one-time setup](doc/WORKSHOP.md). It tests the launcher, builds and extracts a local ZIP, checks game startup, saves a temporary world and continues it in a fresh process. CI uses synthetic inputs only.
+
+### Local macOS checks
+
+Use a clean feature branch and a logged-in Mac desktop with Rust 1.95, JDK 25 and a C compiler. Review the commit before running it locally. Never run untrusted PRs on a personal Mac.
+
+- `./ci-macos` tests a temporary copy of the committed tree without pushing or reporting.
+- `./ci-macos --push` runs the checks, pushes that exact commit to the current feature branch on origin, then records the result with the repository owner's GitHub CLI account. Use this before opening a PR or updating one.
+- `./ci-macos --record` tests and reports an already pushed commit. A running workflow does not recheck a late report. Use a full rerun to evaluate it again.
+
+The PR checks the latest owner status for its head and compares the tested tree to the merge tree. Only an exact match on a same-repository PR skips the three hosted Mac jobs. The status is an owner assertion, not hardware attestation. Missing reports, forks and changed trees use hosted Macs. Manual and weekly runs include Metal. Protected master relies on the required PR checks instead of repeating CI on push. Linux and Windows still need Actions capacity.
+
 
 ```sh
 runtime/target/debug/szb-launch discover

@@ -141,6 +141,12 @@ pub(super) fn run(package: &Path, game: &Path, script: &str) -> Result<(), usize
 
 // Executed only by the verified, headless MXC worker after the control byte.
 // Never interpolate a path into a command submitted to the host.
+#[cfg(windows)]
+pub(super) fn shell(_: &Path, _: &Path, _: &str) -> Result<()> {
+    bail!("Windows shell disabled")
+}
+
+#[cfg(unix)]
 pub(super) fn shell(package: &Path, game: &Path, script: &str) -> Result<()> {
     if !script.ends_with(".zg") {
         return run_script(package, game, script);
@@ -176,14 +182,11 @@ pub(super) fn shell(package: &Path, game: &Path, script: &str) -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn run_script(package: &Path, game: &Path, script: &str) -> Result<()> {
     use std::process::{Command, Stdio};
     let lower = script.to_ascii_lowercase();
-    let allowed = if cfg!(windows) {
-        [".cmd", ".bat"]
-    } else {
-        [".sh", ".command"]
-    };
+    let allowed = [".sh", ".command"];
     ensure!(
         allowed.iter().any(|ext| lower.ends_with(ext)),
         "wrong shell for this OS"
@@ -201,29 +204,6 @@ fn run_script(package: &Path, game: &Path, script: &str) -> Result<()> {
             .env("LC_CTYPE", "C.UTF-8")
             .args(["--noprofile", "--norc", "-e", "--"])
             .arg(path);
-        cmd
-    };
-    #[cfg(windows)]
-    let mut cmd = {
-        use std::os::windows::process::CommandExt;
-        ensure!(
-            script
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
-            "unsafe batch filename"
-        );
-        let root = std::env::var("SystemRoot")?;
-        let system = Path::new(&root).join("System32");
-        let exe = system.join("cmd.exe");
-        let mut cmd = Command::new(&exe);
-        cmd.env_clear()
-            .env("SystemRoot", root)
-            .env("PATH", system)
-            .env("COMSPEC", exe)
-            .env("USERPROFILE", game)
-            .env("TEMP", game)
-            .env("TMP", game)
-            .raw_arg(format!(r"/d /q /v:off /c ..\..\readonly\package\{script}"));
         cmd
     };
     let mut child = cmd

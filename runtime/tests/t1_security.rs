@@ -1,12 +1,13 @@
-//! T1 security-contract tests: run the SandboxProbe inside a real MXC sandbox
+//! T1 security-contract tests: run the SandboxProbe inside the platform sandbox
 //! and verify that both allowed operations succeed and forbidden operations
 //! fail. Mutation tests then weaken the policy and require the probe to fail.
 
 use mxc_sdk::v1::policy::NetworkAction;
+#[cfg(unix)]
 use mxc_sdk::v1::{self, ContainerRequest, Containment, WaitResult};
-use secure_zombie_buddy::probe::{CheckStatus, ProbeOptions, ProbeReport, prepare_fixtures};
+use secure_zombie_buddy::probe::{CheckStatus, ProbeOptions, ProbeReport};
 use secure_zombie_buddy::sandbox;
-use std::net::{SocketAddr, TcpListener};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -31,6 +32,7 @@ fn probe_exe() -> PathBuf {
     path
 }
 
+#[cfg(unix)]
 fn run_probe_request(request: ContainerRequest) -> (i32, ProbeReport) {
     let result = v1::run(request, Default::default()).expect("MXC run failed");
     let stdout = String::from_utf8_lossy(&result.stdout);
@@ -48,19 +50,10 @@ fn run_probe_request(request: ContainerRequest) -> (i32, ProbeReport) {
     }
 }
 
-fn fixture_setup() -> (tempfile::TempDir, ProbeOptions, TcpListener) {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("fixtures");
-    let secret = dir.path().join("secret-outside.txt");
-    let protected = dir.path().join("protected");
-    let mut opts = prepare_fixtures(&root, &secret, &protected).unwrap();
-    assert!(
-        opts.network_target.is_none(),
-        "prepare_fixtures must not embed an external network target"
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    opts.network_target = Some(listener.local_addr().unwrap());
-    (dir, opts, listener)
+fn fixture_setup() -> (sandbox::Workspace, ProbeOptions) {
+    let workspace = sandbox::Workspace::new().unwrap();
+    let opts = workspace.opts.clone();
+    (workspace, opts)
 }
 
 fn probe_argv(probe: &Path, opts: &ProbeOptions, network: Option<SocketAddr>) -> Vec<String> {
@@ -94,6 +87,7 @@ fn probe_argv(probe: &Path, opts: &ProbeOptions, network: Option<SocketAddr>) ->
     argv
 }
 
+#[cfg(unix)]
 fn high_level_request(
     probe: &Path,
     opts: &ProbeOptions,
@@ -138,7 +132,7 @@ fn t1_probe_passes_under_hardened_policy() {
     require_supported();
     let probe = probe_exe();
     assert!(probe.is_file(), "probe binary missing: {}", probe.display());
-    let (_dir, opts, _listener) = fixture_setup();
+    let (_dir, opts) = fixture_setup();
     let report = sandbox::run_probe_in_sandbox(&probe, &opts, Some(TEST_POLICY_HASH)).unwrap();
     if report.result != "PASS" {
         panic!(
@@ -158,9 +152,9 @@ fn t1_probe_passes_under_hardened_policy() {
 }
 
 #[test]
-fn windows_test_java_uses_game_ui_without_additional_grants() -> anyhow::Result<()> {
+fn windows_jvm_policy_preserves_file_and_network_limits() -> anyhow::Result<()> {
     use mxc_sdk::v1::policy::ClipboardPolicy;
-    let (_dir, opts, _listener) = fixture_setup();
+    let (_dir, opts) = fixture_setup();
     let probe = probe_exe();
     let java = opts.root.join("readonly/bin/java.exe");
     let baseline = sandbox::request(&probe, &opts, None)?;
@@ -180,6 +174,27 @@ fn windows_test_java_uses_game_ui_without_additional_grants() -> anyhow::Result<
             session: None,
         };
         let request = sandbox::request(&probe, &opts, Some(&access))?;
+        assert_eq!(
+            request
+                .environment
+                .as_ref()
+                .unwrap()
+                .iter()
+                .any(|(k, v)| k == "SZB_JVM" && v == "1"),
+            cfg!(windows) && exe == &java
+        );
+        let expected = if cfg!(windows) && exe == &java {
+            "windows-appcontainer"
+        } else {
+            sandbox::backend_name()
+        };
+        assert!(
+            request
+                .environment
+                .iter()
+                .flatten()
+                .any(|(k, v)| k == "SZB_SANDBOX_BACKEND" && v == expected)
+        );
         let ui = request.ui.unwrap();
         assert_eq!(ui.disable, disabled);
         assert_eq!(ui.clipboard, ClipboardPolicy::None);
@@ -200,10 +215,10 @@ fn windows_test_java_uses_game_ui_without_additional_grants() -> anyhow::Result<
 #[test]
 fn rejects_read_grants_covering_probe_canaries() {
     let probe = probe_exe();
-    let (dir, opts, _listener) = fixture_setup();
+    let (_dir, opts) = fixture_setup();
     let access = sandbox::GameAccess {
         java: &probe,
-        readonly: &[dir.path().canonicalize().unwrap()],
+        readonly: &[opts.root.parent().unwrap().to_owned()],
         cwd: &opts.root,
         gui: false,
         profile: None,
@@ -217,7 +232,7 @@ fn rejects_read_grants_covering_probe_canaries() {
 #[test]
 fn multiplayer_relay_allows_only_the_selected_peer() -> anyhow::Result<()> {
     use std::net::UdpSocket;
-    let (_dir, opts, _listener) = fixture_setup();
+    let (_dir, opts) = fixture_setup();
     let server = UdpSocket::bind("127.0.0.1:16261")?;
     let other = UdpSocket::bind("127.0.0.1:16262")?;
     let mp = secure_zombie_buddy::multiplayer::Session::new("127.0.0.1:16261")?;
@@ -294,11 +309,11 @@ fn udp_client() -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 #[test]
 fn multiplayer_only_grants_exact_ipv4_peers() -> anyhow::Result<()> {
     use mxc_sdk::v1::policy::NetworkProtocol;
-    let (_dir, opts, _listener) = fixture_setup();
+    let (_dir, opts) = fixture_setup();
     let probe = probe_exe();
     let mp = secure_zombie_buddy::multiplayer::Session::new("192.0.2.9:16262")?;
     let access = sandbox::GameAccess {
@@ -332,12 +347,13 @@ fn multiplayer_only_grants_exact_ipv4_peers() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn mutation_exposing_secret_is_detected() {
     require_supported();
     let probe = probe_exe();
     assert!(probe.is_file(), "probe binary missing: {}", probe.display());
-    let (_dir, opts, _listener) = fixture_setup();
+    let (_dir, opts) = fixture_setup();
     let req = high_level_request(&probe, &opts, true, false);
     let (code, report) = run_probe_request(req);
     assert_ne!(code, 0, "probe must exit nonzero when secret is exposed");
@@ -353,12 +369,13 @@ fn mutation_exposing_secret_is_detected() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn mutation_allowing_network_is_detected() {
     require_supported();
     let probe = probe_exe();
     assert!(probe.is_file(), "probe binary missing: {}", probe.display());
-    let (_dir, opts, _listener) = fixture_setup();
+    let (_dir, opts) = fixture_setup();
     #[cfg(not(target_os = "linux"))]
     let (code, report) = run_probe_request(high_level_request(&probe, &opts, false, true));
     #[cfg(target_os = "linux")]
@@ -423,12 +440,13 @@ fn mutation_allowing_network_is_detected() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn mutation_allowing_exec_is_detected() {
     require_supported();
     let probe = probe_exe();
     assert!(probe.is_file(), "probe binary missing: {}", probe.display());
-    let (_dir, opts, _listener) = fixture_setup();
+    let (_dir, opts) = fixture_setup();
     // High-level MXC policy allows process-exec globally; the hardened custom
     // profile is what blocks it. The probe must notice the difference.
     let req = high_level_request(&probe, &opts, false, false);
@@ -456,7 +474,7 @@ fn probe_binary_runs_outside_sandbox_for_sanity() {
     // network reachable), proving it is not trivially returning PASS.
     let probe = probe_exe();
     assert!(probe.is_file(), "probe binary missing: {}", probe.display());
-    let (_dir, opts, _listener) = fixture_setup();
+    let (_dir, opts) = fixture_setup();
     let argv = probe_argv(&probe, &opts, opts.network_target);
     let out = Command::new(&argv[0])
         .args(&argv[1..])
@@ -581,12 +599,14 @@ fn scanner_rejects_a_grant_covering_its_own_sandbox() -> anyhow::Result<()> {
 #[test]
 fn scanner_policy_denies_input_writes_sibling_reads_and_network() -> anyhow::Result<()> {
     use mxc_sdk::v1::policy::ClipboardPolicy;
-    let (dir, mut opts, _listener) = fixture_setup();
-    let input = dir.path().canonicalize()?.join("batch");
+    let (_dir, mut opts) = fixture_setup();
+    let input = opts.root.join("readonly/batch");
     std::fs::create_dir(&input)?;
     let scanner = Path::new(scan_worker()).canonicalize()?;
     let probe = probe_exe().canonicalize()?;
     let mut req = sandbox::scan::request(&probe, &opts, &scanner, std::slice::from_ref(&input))?;
+    #[cfg(windows)]
+    let probe = opts.root.join("readonly/szb-probe.exe");
     let fs = req.filesystem.as_ref().unwrap();
     assert_eq!(
         fs.readwrite_paths,
@@ -602,6 +622,13 @@ fn scanner_policy_denies_input_writes_sibling_reads_and_network() -> anyhow::Res
         ]
     );
     assert_eq!(req.inherit_default_environment, Some(false));
+    assert!(
+        !req.environment
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|(k, _)| k == "SZB_JVM")
+    );
     let ui = req.ui.as_ref().unwrap();
     assert!(ui.disable && !ui.allow_input_injection);
     assert_eq!(ui.clipboard, ClipboardPolicy::None);
@@ -613,5 +640,66 @@ fn scanner_policy_denies_input_writes_sibling_reads_and_network() -> anyhow::Res
     req.command = sandbox::quote_command(&probe_argv(&probe, &opts, opts.network_target))?;
     sandbox::verify(&mut req, TEST_POLICY_HASH)?;
     assert!(!input.join("evil.txt").exists());
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn jvm_probe_must_attempt_a_blocked_tcp_connection() -> anyhow::Result<()> {
+    let (_workspace, opts) = fixture_setup();
+    let access = sandbox::GameAccess {
+        java: &opts.root.join("readonly/bin/java.exe"),
+        readonly: &[],
+        cwd: &opts.root.join("readonly"),
+        gui: true,
+        profile: None,
+        session: None,
+    };
+    let mut request = sandbox::request(&probe_exe(), &opts, Some(&access))?;
+    let report = sandbox::verify(&mut request, TEST_POLICY_HASH)?;
+    let tcp = report
+        .checks
+        .iter()
+        .find(|c| c.name == "network_connect")
+        .unwrap();
+    assert_eq!(tcp.actual_allowed, Some(false));
+    assert_eq!(tcp.detail, opts.network_target.map(|addr| addr.to_string()));
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn lpac_rejects_a_readable_secret_and_network_sessions() -> anyhow::Result<()> {
+    let (_workspace, mut opts) = fixture_setup();
+    let probe = probe_exe();
+    let session = secure_zombie_buddy::multiplayer::Session::new("127.0.0.1:16261")?;
+    let access = sandbox::GameAccess {
+        java: &probe,
+        readonly: &[],
+        cwd: &opts.root,
+        gui: true,
+        profile: None,
+        session: Some(&session),
+    };
+    assert!(sandbox::request(&probe, &opts, Some(&access)).is_err());
+    // Use the actual LPAC file grants and intentionally misplace a canary.
+    opts.secret2 = Some(opts.root.join("readonly/in.txt"));
+    let mut req = sandbox::request(&probe, &opts, None)?;
+    req.environment
+        .as_mut()
+        .unwrap()
+        .push(("SZB_POLICY_SHA256".into(), TEST_POLICY_HASH.into()));
+    let result = sandbox::capture(req)?;
+    let report: ProbeReport = serde_json::from_slice(&result.stdout)?;
+    assert!(
+        fail_names(&report)
+            .iter()
+            .any(|n| n == "second_secret_file_read")
+    );
+    assert!(
+        report
+            .verify(sandbox::backend_name(), TEST_POLICY_HASH)
+            .is_err()
+    );
     Ok(())
 }

@@ -24,6 +24,17 @@ public final class MainScreenState {
     }
 
     private static void verify(Path cache) throws Exception {
+        if (System.getProperty("os.name").startsWith("Windows")) {
+            Path natives = Path.of(System.getProperty("java.library.path"));
+            if (!Files.isSameFile(natives, Path.of(".")) || !Files.isRegularFile(natives.resolve("ZGFixture.dll")))
+                throw new AssertionError("Windows native search path must follow the active game copy");
+        }
+        if (System.getProperty("os.name").startsWith("Linux")) {
+            String[] paths = System.getProperty("java.library.path").split(":");
+            if (paths.length != 2 || !Files.isSameFile(Path.of(paths[0]), Path.of("."))
+                    || !Files.isRegularFile(Path.of(paths[1], "ZGFixture.so")))
+                throw new AssertionError("Linux native search path must include the game and natives directories");
+        }
         Path save = cache.resolve("Saves/Sandbox/내 월드/check.txt");
         Path options = cache.resolve("options.ini");
         Path choice = cache.resolve("mods/default.txt");
@@ -41,6 +52,10 @@ public final class MainScreenState {
                 installed += id.equals("SampleA") ? "A" + Files.readString(mod.resolve("fixture.txt")) : "B";
         }
         Files.writeString(cache.resolve("mod_storage/fixture.txt"), installed);
+        if (Boolean.getBoolean("zg.mod.reuse")) {
+            Path parent = Path.of("").toAbsolutePath().getParent();
+            Files.writeString(cache.resolve("mod_storage/reuse.txt"), parent.getFileName().toString());
+        }
         String engine = "";
         for (String name : new String[]{"Camera", "Speed", "Plain"}) {
             String key = name.toLowerCase(java.util.Locale.ROOT);

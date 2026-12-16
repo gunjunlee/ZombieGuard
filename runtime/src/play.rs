@@ -154,7 +154,21 @@ impl Profile {
         Self::named(&self.storage, id)
     }
 
+    pub fn open_settings(id: Option<&str>) -> Result<Self> {
+        let home = std::env::home_dir().context("user home unavailable")?;
+        Self::locked(&home, id, false, true)
+    }
+
     fn scoped(home: &Path, id: Option<&str>, multiplayer: bool) -> Result<Self> {
+        Self::locked(home, id, multiplayer, false)
+    }
+
+    fn locked(
+        home: &Path,
+        id: Option<&str>,
+        multiplayer: bool,
+        settings_only: bool,
+    ) -> Result<Self> {
         ensure!(home.is_absolute(), "invalid user home");
         let base = directory(&home.join(".zombieguard"))?;
         let path = base.join("play.lock");
@@ -171,6 +185,12 @@ impl Profile {
         #[cfg(windows)]
         {
             recover_swap(&root)?;
+            if root.try_exists()? {
+                require_real_dir(&root, "profile")?;
+                for name in std::iter::once("Saves").chain(SHARED.iter().copied()) {
+                    recover_swap(&root.join(name))?;
+                }
+            }
             if id.is_some() {
                 recover_swap(&root.with_file_name("environment"))?;
             }
@@ -181,9 +201,14 @@ impl Profile {
         } else {
             root.clone()
         };
-        let mut writable = vec![directory(&worlds.join("Saves"))?];
-        for name in SHARED {
-            writable.push(directory(&root.join(name))?);
+        let mut writable = Vec::new();
+        if settings_only {
+            directory(&root.join("Lua"))?;
+        } else {
+            writable.push(directory(&worlds.join("Saves"))?);
+            for name in SHARED {
+                writable.push(directory(&root.join(name))?);
+            }
         }
         Ok(Self {
             storage: base,
@@ -306,7 +331,23 @@ impl Profile {
             #[cfg(unix)]
             std::os::unix::fs::symlink(dir, link)?;
             #[cfg(windows)]
-            std::os::windows::fs::symlink_dir(dir, link)?;
+            {
+                // Imports and restored backups have ordinary host ACLs. Migrate
+                // each such tree once. Never change permissions on untrusted files.
+                if !crate::sandbox::has_write_grant(dir, self.base())? {
+                    let tmp = tempfile::tempdir_in(self.base())?;
+                    let parent = tmp.path().join("private");
+                    crate::sandbox::private_game_dir(&parent, self.base(), true)?;
+                    let fresh = parent.join("data");
+                    backups::copy_tree(dir, &fresh, |_| Ok(true), &mut |_| {})?;
+                    ensure!(
+                        crate::sandbox::has_write_grant(&fresh, self.base())?,
+                        "AppContainer profile ACL missing"
+                    );
+                    staged_swap(dir, &fresh)?;
+                }
+                junction::create(dir, &link)?;
+            }
         }
         for name in SETTINGS {
             if let Some(data) = read_ini(&self.settings_dir(name).join(name))? {

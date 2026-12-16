@@ -1,8 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches: [master]
   pull_request:
   schedule:
     - cron: "23 3 * * 1"
@@ -23,24 +21,33 @@ jobs:
     name: Security contract hashes
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      statuses: read
+    outputs:
+      local-mac: ${{ steps.mac.outputs.verified }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - id: mac
+        name: Verify owner report for the PR head and merge tree
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 -I scripts/macos_status.py
       - name: Test update monitoring and failure classification
         run: python3 -m unittest discover -s tests
       - name: Verify protected security contract hashes
         run: bash scripts/verify-security-tests.sh
 
-  build-and-test:
-    name: Build and deterministic tests (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  build-linux:
+    name: Build and deterministic tests (ubuntu-latest)
+    needs: security-contract
+    runs-on: ubuntu-latest
     timeout-minutes: 30
-    steps:
+    steps: &build-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -48,7 +55,22 @@ jobs:
         with:
           toolchain: "1.95.0"
           components: rustfmt, clippy
+      - &rust-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: rust-cache
+        with:
+          key: rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('runtime/Cargo.lock', 'runtime/rust-toolchain.toml', 'runtime/Cargo.toml') }}
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            runtime/target/debug
+            !runtime/target/debug/incremental
+      - &fresh-project
+        name: Rebuild project sources against cached dependencies
+        if: steps.rust-cache.outputs.cache-hit == 'true'
+        run: cargo clean --manifest-path runtime/Cargo.toml -p secure-zombie-buddy
       - name: Format
+        if: runner.os == 'Linux'
         run: cargo fmt --manifest-path runtime/Cargo.toml --all -- --check
       - name: Clippy
         run: cargo clippy --manifest-path runtime/Cargo.toml --locked --all-targets -- -D warnings
@@ -59,15 +81,27 @@ jobs:
       - name: Check game discovery and notices
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/check_platform.py
 
-  java-standalone:
-    name: Java Agent, JIT and JNI (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  build-windows:
+    name: Build and deterministic tests (windows-latest)
+    needs: security-contract
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps: *build-steps
+
+  build-mac:
+    name: Build and deterministic tests (macos-latest)
+    needs: security-contract
+    if: needs.security-contract.outputs.local-mac != 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps: *build-steps
+
+  java-linux:
+    name: Java Agent, JIT and JNI (ubuntu-latest)
+    needs: security-contract
+    runs-on: ubuntu-latest
     timeout-minutes: 15
-    steps:
+    steps: &java-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -89,23 +123,37 @@ jobs:
             bash scripts/ci-java.sh
           fi
 
-  t1-security:
+  java-windows:
+    name: Java Agent, JIT and JNI (windows-latest)
+    needs: security-contract
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps: *java-steps
+
+  java-mac:
+    name: Java Agent, JIT and JNI (macos-latest)
+    needs: security-contract
+    if: needs.security-contract.outputs.local-mac != 'true'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps: *java-steps
+
+  t1-linux:
+    name: T1 isolation probe (ubuntu-latest)
+    needs: [security-contract, build-linux]
     env:
       SZB_HOST_SECRET: sentinel
-    name: T1 isolation probe (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-11-arm]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
-    steps:
+    steps: &t1-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # master 2026-12-10
         with:
           toolchain: "1.95.0"
+      - *rust-cache
+      - *fresh-project
       - name: Install bubblewrap (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y bubblewrap
@@ -123,14 +171,14 @@ jobs:
           probe_code=$?
           echo "T1 test exit=$test_code probe exit=$probe_code"
           if [ "$probe_code" -eq 78 ]; then
-            echo "### T1 result: BLOCKED/UNSUPPORTED on ${{ matrix.os }} (exit 78); NOT a security isolation PASS" >> "$GITHUB_STEP_SUMMARY"
+            echo "### T1 result: BLOCKED/UNSUPPORTED on ${{ runner.os }} (exit 78); NOT a security isolation PASS" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
           if [ "$test_code" -ne 0 ] || [ "$probe_code" -ne 0 ]; then
-            echo "### T1 result: FAIL on ${{ matrix.os }}" >> "$GITHUB_STEP_SUMMARY"
+            echo "### T1 result: FAIL on ${{ runner.os }}" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          echo "### T1 result: PASS on ${{ matrix.os }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "### T1 result: PASS on ${{ runner.os }}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: ${{ runner.os == 'Windows' && 'zulu' || 'temurin' }}
@@ -147,3 +195,22 @@ jobs:
         env:
           SZB_TEST_METAL: "1"
         run: bash scripts/ci-java.sh
+
+  t1-windows:
+    name: T1 isolation probe (windows-11-arm)
+    needs: security-contract
+    env:
+      SZB_HOST_SECRET: sentinel
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps: *t1-steps
+
+  t1-mac:
+    name: T1 isolation probe (macos-latest)
+    needs: [security-contract, build-mac]
+    if: needs.security-contract.outputs.local-mac != 'true'
+    env:
+      SZB_HOST_SECRET: sentinel
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps: *t1-steps

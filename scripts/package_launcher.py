@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import platform
 import plistlib
 import re
@@ -21,6 +22,8 @@ from pathlib import Path
 import launcher_notices
 
 ROOT = Path(__file__).resolve().parent.parent
+TOOLS = Path.home() / ".local/share/zombieguard/toolchains"
+MINGW = TOOLS / "llvm-mingw-20261215-ucrt-macos-universal"
 UPSTREAM_WORKSHOP_ID = 3619862853
 MACOS_APP = "ZombieGuard.app"
 LOCAL_CHECKS = (
@@ -195,6 +198,7 @@ def package(
     system: str | None = None,
     machine: str | None = None,
     local: bool = False,
+    target: str | None = None,
 ) -> tuple[Path, Path]:
     root = root.resolve()
     item_id = None if local else read_workshop_id(root)
@@ -208,7 +212,7 @@ def package(
     if plat == "windows":
         names.append("szb-scan-worker")
     for stem in names:
-        path = regular_file(root / "runtime" / "target" / "release" / (stem + exe), f"release binary {stem}{exe}")
+        path = regular_file(root / "runtime" / "target" / (target or "") / "release" / (stem + exe), f"release binary {stem}{exe}")
         if path.stat().st_size == 0:
             raise PackageError(f"release binary is empty: {path.name}")
         binaries.append(path)
@@ -240,7 +244,9 @@ def package(
     )
     agent_sha256 = sha256_file(staged_jar)
     try:
-        notices = launcher_notices.collect(root)
+        notices = launcher_notices.collect(root, target)
+        if target and plat == "windows":
+            notices += b"\nLLVM MinGW\n" + (MINGW / "LICENSE.TXT").read_bytes()
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         raise PackageError(f"Could not collect launcher notices: {exc}") from exc
 
@@ -303,16 +309,60 @@ def check_local(archive: Path, checksum: Path) -> int:
         return subprocess.run([sys.executable, "-I", resources / "checks/check_game.py"]).returncode
 
 
+CROSS_TARGETS = {
+    "windows": ("x86_64-pc-windows-gnullvm", "aarch64-pc-windows-gnullvm"),
+    "linux": ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"),
+}
+
+
+def cross_packages(local: bool):
+    if not os.environ.get("SZB_UI_SHA256") or not os.environ.get("CARGO_ENCODED_RUSTFLAGS"):
+        raise PackageError("Cross builds must run through scripts/build-launcher.sh")
+    for system, targets in CROSS_TARGETS.items():
+        env = os.environ.copy()
+        args = ["cargo", "build", "--manifest-path", "runtime/Cargo.toml", "--release", "--locked", "--bins"]
+        if system == "windows":
+            tool_bin = MINGW / "bin"
+            env["CARGO_ENCODED_RUSTFLAGS"] += "\x1f-Ctarget-feature=+crt-static"
+            for target in targets:
+                arch = target.split("-")[0]
+                key = target.upper().replace("-", "_")
+                env[f"CARGO_TARGET_{key}_LINKER"] = f"{arch}-w64-mingw32-clang"
+                args.extend(["--target", target])
+        else:
+            tool_bin = TOOLS / "zig/bin"
+            args[1] = "zigbuild"
+            args.extend(["--features", "openssl"])
+            for target in targets:
+                args.extend(["--target", target + ".2.31"])
+        if not tool_bin.is_dir():
+            raise PackageError(f"Missing {tool_bin}. See doc/WORKSHOP.md")
+        env["PATH"] = str(tool_bin) + os.pathsep + env["PATH"]
+        subprocess.run(args, cwd=ROOT, env=env, check=True)
+        if system == "windows":
+            for target in targets:
+                for binary in (ROOT / "runtime/target" / target / "release").glob("szb-*.exe"):
+                    imports = subprocess.check_output([tool_bin / "llvm-readobj", "--coff-imports", binary])
+                    if b"libunwind.dll" in imports.lower():
+                        raise PackageError(f"Unexpected dynamic libunwind dependency in {binary}")
+        for target in targets:
+            yield package(system=system, machine=target.split("-")[0], local=local, target=target)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--local", action="store_true", help="package with the staged agent for local use")
     mode.add_argument("--test", action="store_true", help="build a local ZIP and run the licensed game checks")
+    parser.add_argument("--all", action="store_true", help="also cross-compile Windows and Linux on Mac")
     args = parser.parse_args(argv)
     try:
         zip_path, sha_path = package(local=args.local or args.test)
         print(zip_path.relative_to(ROOT).as_posix(), flush=True)
         print(sha_path.relative_to(ROOT).as_posix(), flush=True)
+        if args.all:
+            for archive, checksum in cross_packages(args.local or args.test):
+                print(archive.relative_to(ROOT), checksum.relative_to(ROOT), flush=True)
         return check_local(zip_path, sha_path) if args.test else 0
     except (PackageError, OSError, zipfile.BadZipFile, subprocess.CalledProcessError, json.JSONDecodeError) as exc:
         print(f"package_launcher: {exc}", file=sys.stderr)

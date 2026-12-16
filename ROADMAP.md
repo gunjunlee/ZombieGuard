@@ -1,5 +1,105 @@
 # Verification and remaining work
 
+## NaturalDrive and Viewpoint save and resume · 2026-12-16
+
+Windows 10 19045.4780 x86_64, RTX 3070, Project Zomboid 42.23.0, bundled Zulu 25.0.5.1+2-LTS. An offline fixture activated NaturalDrive 42 0.9.36 (5691dca9…72e3ea) and Viewpoint 0.1.7.2 (5094c574…82c485) through the in-game selector with one-time approval. A new sandbox world ran for 773 frames and 100 ticks. After saving and returning to the menu, Continue restored the same world, player and marked pencil for another 689 frames and 100 ticks. Both starts reported Java road coverage and matching building events. Exit code was 0. Neither the reported crash nor the Viewpoint_Build.lua line 241 error reproduced.
+
+Both starts showed Viewpoint's texture compression prompt. Its green button advertises a save and exit. We dismissed it with X both times. Returning to the menu included a roughly 22-second frame stall. GPU counter and vanilla mannequin zone warnings remain. Separate Load menu selection, real saves, driving, first-person transitions and the compression restart were untested.
+
+## In-game NaturalDrive selection · 2026-12-16
+
+Windows 10 19045 x86_64, RTX 3070, Project Zomboid 42.23.0, bundled Zulu 25.0.5.1+2-LTS. A temporary offline diagnostic launcher used the Workshop catalog and a disposable home without save import or profile writeback. A Lua fixture called the game's selector, activated NaturalDrive 42 0.9.36, saved the selection, reset Lua and created a new sandbox world. The test reached 180 frames and 179 ticks with the unsigned JAR blocked (Lua road coverage), then again with only 5691dca9…72e3ea approved once (Java road coverage). Both reported road inputs ready and exited on the fixture's quit request. The reported unexpected exit did not reproduce. Existing saves, other mod combinations and driving were excluded. In the blocked run the signature column cropped its Advanced hint. The updated dialog measures the same label it draws.
+
+## Mod compatibility and manual copy · 2026-12-16
+
+On macOS 26.5.2 (25F84), arm64, Apple M4 Pro, Project Zomboid 42.23.0 and bundled Zulu 25.0.5.1+2-LTS, two disposable offline worlds reached 180 live frames. Both used NaturalDrive 42 0.9.36 (5691dca9…72e3ea) with Error Magnifier. The second added MapLegendUI, RainCleansBlood and P4TidyUpMeister. It registered and removed a test callback through the legacy building event and checked identity with the keyboard event. No vehicle interaction was tested. Viewpoint 5094c574…82c485 had no sidecar here. A hash-pinned static visitor processed 6,304 classes and remapped 161. This does not verify its renderer or camera transitions.
+
+The interactive Mac sandbox delivered the exact UTF-8 Korean sample from a text file through the game clipboard setter and launcher pipe. A Korean literal embedded directly in test Lua was corrupted before transport. A desktop fixture verified preview, cancel and cleanup after exit without changing the system clipboard. Linux desktop and Windows desktop copy remain unverified. Local checks passed 201 Java unit tests, 110 Python tests, 91 Rust tests (one ignored helper), two sandbox JVM checks and Windows x64 and ARM64 Clippy.
+
+The signed-for-local-testing Mac package rendered 90 frames and exited. The selector listed 136 entries and passed dependency activation, deactivation and persistence across three launches. Metal compute and JNI checks passed. All five local ZIPs verified against their SHA-256 manifests.
+
+Windows 10 19045 x86_64, RTX 3070, game 42.23.0 and bundled Zulu 25.0.5.1+2-LTS. Both Workshop JAR hashes matched the temporary approval. The offline initialization checks with NaturalDrive alone and with Viewpoint returned 0 after the expected exit callback. The loader exposed the Java classes and logged NaturalDrive 0.9.36. Neither test retained approval or attached a save.
+
+Two subsequent offline Windows world checks hit the 120-second diagnostic limit after entering play. The first revealed an uncaught Viewpoint class prefetch error about the missing legacy instrumentation field. The restricted compatibility object returns no loaded classes and denies mutations. The second run no longer logged that exception. A separate 300-second diagnostic build reached 539 rendered frames and 100 simulation ticks with both mods, verified the keyboard event alias, checked a marked item twice, and exited with code 0. The previous Viewpoint_Build.lua error did not recur. The Viewpoint texture compression prompt still appeared on this 7.8 GB GPU even after adding textureCompression=true to temporary options. It was dismissed. No camera switch or driving was tested. Viewpoint still logged AppContainer access errors resolving addon Lua paths and a failed GPU memory performance counter query. No extra host grants were added.
+
+## Windows shutdown and world checks · 2026-12-16
+
+Windows 10 10.0.19045.4780 x86_64, NVIDIA GeForce RTX 3070, Project Zomboid 42.23.0, bundled Azul 25.0.5.1+2-LTS. Windows denied FindFirstFile on the private ancestors of the staged files. Standalone XInput calls did not reproduce the game shutdown crash. On zg11, early GLFW termination did not fix the crash. The log patch failed to bind its parameter. On zg13 (SHA-256 e96439b4f92d8d926db93a2fac6cbb9dd0a6df31821f30a2937664a7a3699944) the JVM loaded the system Windows.Gaming.Input provider before GLFW and the log patch used an explicit argument index. Both render tests reached 90 frames and exited successfully. The second run confirmed the ZipLogs transformation with no JAR canonicalization or log archive errors. WMI hardware queries still reported COM access denial. The Windows session archive contains console.txt only. The launcher default offline profile entered a new Riverside Apocalypse world, paused and resumed, then returned to the launcher via Quit to Desktop. After a full restart, Load listed the new save and reopened the same character and house without another terms prompt. Quit to Desktop returned to the launcher again. No existing world was used. Keyboard movement distance could not be reliably verified via remote input. No inventory or SQLite integrity check in this manual test. The render log also contained AngelCodeFont texture warnings and vanilla container name warnings. No Windows 11, ARM64 or gamepad run.
+
+Local checks on macOS arm64 passed 200 Java unit tests, 110 Python tests, 90 Rust tests (one ignored helper), two sandbox JVM tests and Windows x64 and ARM64 MSVC Clippy. A separate archive test verified Korean text, refusal to overwrite and rejection of a symlink input.
+
+## Windows OpenGL isolation · 2026-12-16
+
+Windows 10 10.0.19045.4780 x86_64, NVIDIA GeForce RTX 3070. A standalone WGL check on the same desktop found wglCreateContextAttribsARB on the host and in standard AppContainer with and without all eight Job UI limits. In LPAC the NVIDIA DLL was present but that extension was unavailable in both runs. An earlier diagnostic aborted before launching the first sandbox child with Win32 error 2. No system driver permissions changed.
+
+The zg09 build uses standard AppContainer for java.exe and its preflight. Other sandbox jobs retain LPAC. Both token types are verified while suspended. Local macOS arm64 tests passed (110 Python, 90 Rust with one ignored helper, two isolated JVM tests, Java compatibility and both Windows MSVC Clippy checks).
+
+The transferred zg09 ZIP matched SHA-256 304487a4378236ad7478568142bc3b3256f283f59b3b376c3379357c0fe192b2. On that Windows 10 x86_64 PC with Project Zomboid 42.23.0 and Azul JVM 25.0.5.1+2-LTS, render-test checks/render printed SZB_RENDER frames=90 and GameThread exited. Teardown then reported EXCEPTION_ACCESS_VIOLATION in Windows.Gaming.Input.dll via XInputUap.dll. Treat shutdown as failed. Logs also reported canonical path access errors for the agent JAR and logs.zip and font texture warnings. Normal launcher Play with the default offline profile and no extra mods reached the Korean terms screen with the ZombieGuard overlay. No terms accepted or rejected, no world loaded. Normal shutdown, controllers, Windows 11 and Windows ARM64 gameplay untested.
+
+## Windows JVM registry policy · 2026-12-16
+
+The winreg test builds grant registryRead to java.exe and its matching preflight. Scanner and installer tokens are checked for absence of that capability. Winsock initialization failure blocks JVM launch. The Windows-only TCP test requires a failed connection to a live listener. On macOS arm64 both Windows MSVC targets passed Clippy and both Windows ZIPs passed hash and archive checks. On Windows 10 10.0.19045.4780 x86_64 the SHA-256 verified winreg build passed preflight including the TCP check. The default offline profile without extra mods reached game build 42.23.0 on Azul JVM 25.0.5.1+2-LTS. PZBullet64 loaded. The last visible game log was LightingFPS set to 15. The process exited with code 0 before the game init callback. Play returned to idle after about 20 seconds without a game window. No world loaded.
+
+On the same PC Windows reported NVIDIA GeForce RTX 3070 with device status OK. The SHA-256 verified zg06 diagnostic build reproduced the failure in both play-smoke and render-test checks/render. Display.create failed at Display.java line 243 after glfwCreateWindow returned zero. The render test reported GLFW_API_UNAVAILABLE with "WGL: The driver does not appear to support OpenGL" and never reached the first screen. The cause of the WGL failure is unconfirmed. No driver or permission changes were made during these tests.
+
+## Profile startup cost · 2026-12-16
+
+macOS 26.5.2 arm64 M4 Pro. A local debug experiment used 47,800 three-byte files in 956 folders under media. Three runs took 11.43–11.72 seconds to prepare links (13.06–13.33 seconds including cleanup). Validating the same base for direct reuse took 166–196 ms. This measures one filesystem stage. It excludes game startup, mod scanning, rendering and FPS. The fast path covers profiles without game asset changes. Windows Workshop requests now stage directly into a fresh scanner workspace, keeping a separate game copy after inspection. Windows throughput remains unmeasured.
+
+Python passed 110 tests. Rust passed 90 with one ignored helper, plus two explicit sandboxed JVM tests. Both Windows MSVC architectures passed Clippy. The isolated profile tests reused an options-only installation twice and verified that shell writes did not affect the frozen base. On macOS 26.5.2 arm64, Build 42.23.0 with OpenGL 2.1 Metal 90.5, the packaged render test reached 90 frames. There were vanilla Lua require warnings and a sysctl warning. No FPS measurement or new world test. Windows ARM64, Windows 11 and Linux gameplay remain untested.
+
+## Windows 10 offline launch · 2026-12-16
+
+On Windows 10 10.0.19045.4780 x86_64 the default profile prepared 47,789 files (9.57 GiB) from an HDD to an SSD in about 12 minutes. Both subsequent play-smoke attempts reached Java in seconds using the existing cache. The SHA-256 checked wintrace ZIP reproduced exit 6 with "Failed to load" for jre64/bin/server/jvm.dll. PowerShell confirmed the cached file exists. An isolated diagnostic confirmed that the DLL could be read and mapped. A no-mod A/B test on the same machine reported Win32 error 5 and Winsock error 10107 without registryRead. Both returned success in the temporary diagnostic process with registryRead. The game window never opened. Game build, bundled JVM version and GPU remain unverified. No world was loaded. Treat Windows gameplay as blocked even when ready passes.
+
+## Windows junction control · 2026-12-16
+
+Windows 10 x86_64 ready on win10107 completed 13 checks. Twelve passed including the Winsock control. Only symlink_escape_read failed, before reading through the junction. The old metadata query discarded its OS error. There was no confirmed escape. OS build, game version, JVM and GPU were not supplied.
+
+The winlink build checks the junction and exact target outside LPAC and keeps the junction open without write or delete sharing. The probe requires an access denial on a normal read through the junction. Missing and readable paths fail. On the same Mac and toolchain as below, 88 Rust tests passed (one ignored helper), 110 Python tests passed, and both Windows MSVC targets passed Clippy. Windows 10 x86_64 on the user's machine returned ready for the packaged winlink build after SHA-256 comparison with the Mac ZIP. The default offline launcher opened and began populating the private cache. The standalone Windows junction unit test has not run.
+
+## Windows Winsock startup · 2026-12-16
+
+On Windows 10 x86_64 the detached win142 probe reached Rust main, then ready exited 101 on a WSAStartup assertion (10107). OS build, JVM, GPU and game build were not reported. The new probe explicitly handles initialization failure before calling Rust TCP. A 10107 result cannot demonstrate a TCP refusal. The offline path records the initialization failure and requires a live host loopback control, a verified LPAC token with no internet or private network capabilities, and an in-process AppContainer check. Other startup failures block launch.
+
+Same Mac toolchain as below. Cross-target Windows Clippy passed for both architectures. Local results were 87 Rust tests passed (one ignored helper), 110 Python tests passed, two sandbox JVM tests passed, 153 contract files verified. No aborted cases. Windows execution of the new probe, scanner and game including JVM networking initialization remains unverified.
+
+## Windows AppContainer error 87 · 2026-12-16
+
+Windows 10 x86_64, default profile without extra mods. Play showed no game window and PowerShell reported Windows AppContainer launch error 87. Windows build, game build, JVM, GPU and failing API were not recorded. The original message did not identify the call. The new build checks the suspended token against two in-memory access rules before resuming. It requires a grant for the specific package and denial for All Application Packages. Win32 failures now identify the launch stage and numeric code.
+
+Same Mac and toolchain as below. The two Windows MSVC Clippy checks passed. Local results were 86 Rust tests passed (one helper ignored by the harness), 110 Python tests passed, 153 contract files verified, both sandbox JVM tests passed and no tests aborted. Windows runtime checks, including the new ordinary-token rejection and packaged ready cases, were not run locally. On retry, Windows 10 x86_64 passed suspended-token verification but ready reported Exited(-1073741502) with empty output. Play appeared stuck. This is STATUS_DLL_INIT_FAILED (0xC0000142). The failing DLL is unknown.
+
+The next test package uses DETACHED_PROCESS and explicit pipes inside the same job and LPAC. Play runs the ready probe before game cache preparation and repeats the full policy check before the JVM. Windows 10 and 11 execution, scanner and game launch remain unverified for this revision.
+
+## Windows AppContainer test build · 2026-12-16
+
+Windows 10 and 11 now share the direct LPAC backend. Both block multiplayer and CMD. Private game and JVM files are reused across launches. Imported profile data may need one migration for in-place autosaves. The earlier PSEC and Windows CMD results below concern previous builds.
+
+Cross-built x86_64 and ARM64 Windows ZIPs on macOS 26.5.2 (25F84), Apple M4 Pro arm64, Metal 4, Temurin 25.0.5.1, Rust 1.95.0, local game 42.23.0 (bda9fe80f6), Steam 27379912. Both ZIPs passed SHA-256 and integrity checks. Both host executables import AppContainer and job APIs. Neither headless executable imports user32 or shell32 directly. MSVC Clippy passed on both targets. Local checks passed 86 Rust tests (one ignored helper invoked by its parent), 110 Python tests, two explicit MXC JVM cases, Mac probe and 153 contract checks. No Windows runtime was available. Windows OS builds, actual sandbox grants, packaged launch, game JVM, graphics, save migration and cache reuse remain unverified on both architectures. No Windows CI or real gameplay run in this pass.
+
+## Windows isolation and Linux discovery · 2026-12-16
+
+Windows 10 x86_64 user report, default profile without additional mods. Play exited before a game window appeared. The ready check reported missing PSEC. Exact Windows build, game version, JVM and GPU unknown. The current backend requires native ProcessContainer. Windows 10 remains unsupported. Both Windows architectures passed MSVC Clippy and cross-packaging. No Windows runtime retest.
+
+Linux discovery passed with packaged binaries in offline Ubuntu 22.04 x86_64 and Debian 12 arm64 containers, using an empty fixture under ProjectZomboid/projectzomboid with and without natives, neither with linux64. No real game, JVM or GPU test on Linux. macOS 26.5.2 arm64 M4 Pro, Metal 4, Temurin 25.0.5.1, local game 42.23.0 (bda9fe80f6), Steam 27379912. Passed 110 Python tests, 84 Rust tests (one ignored helper), two explicit MXC JVM tests, Java compatibility, 152 contract checks and packaged Mac signature and ready checks. No full game or GPU run in this pass.
+
+## Windows root DLL layout · 2026-12-16
+
+A Windows x86_64 user confirmed that discovery reached their F: Steam library but stopped at the nonexistent win64 directory. Their DLLs were beside projectzomboid.jar. The Windows client and profile JVM now use the active game root. Windows OS version, game build, JVM and GPU were not reported. A layout regression test passed on macOS 26.5.2 arm64 with no win64 folder. The Windows CI fixture now checks java.library.path against a root-level dummy DLL. Windows x86_64 and ARM64 cross-builds and MSVC Clippy passed. The updated Windows fixture and real Windows launch have not run. Mac tests passed 110 Python, 83 Rust (one ignored helper exercised by its parent), two explicit sandbox JVM cases and 152 contract checks.
+
+## Steam library discovery · 2026-12-16
+
+A user reported that the extracted Windows x86_64 test app exited without a window with the game on another drive. The old discovery code checked only the default directory. The Windows GUI launcher now reports startup failures in a native dialog. Both Windows PE builds passed import inspection and MSVC Clippy. No Windows desktop, game version, JVM or GPU was available to confirm the user’s exact failure.
+
+On macOS 26.5.2 (25F84), M4 Pro ARM64, Metal 4, Steam 27379912, PZ 42.23.0, bundled JVM 25.0.5.1, a temporary Steam root referencing a secondary library found the actual game and passed packaged readiness. Packaged Linux x86_64 (Ubuntu 22.04) and ARM64 (Debian 12) discovered synthetic installations on secondary paths with Korean characters and spaces. No Linux game, JVM or GPU was used. All five test ZIP checksums passed. Local tests passed 110 Python, 82 Rust (one ignored helper exercised by its parent), two sandbox JVM cases and 152 protected file checks.
+
+## Settings-only restore and test packages · 2026-12-16
+
+macOS 26.5.2 (25F84), ARM64 M4 Pro, Metal 4, PZ 42.23.0 (bda9fe80f6), Steam 27379912, bundled JVM 25.0.5.1, Temurin 25.0.5.1, Rust 1.95. Local tests passed 110 Python, 80 Rust and two explicit sandbox JVM cases. One ignored Rust UDP helper ran via its parent. The profile tests retained newer world data through settings undo and redo and rejected a corrupted settings snapshot. All 152 contract hashes passed. The extracted Mac build passed strict signature verification, isolation probe, ready, play-smoke, render-test and temporary world creation and continuation. Three selector sessions listed 136 entries, toggled a dependency on and off, and verified persistence. The test driver uses getFileWriter and triggered one High scanner finding per run.
+
+`./deploy --local` built five 3.0.0-beta3 test ZIPs. All checksums, bundled loader and UI JARs matched. The first GNU Windows link required libunwind.dll. Enabling static CRT removed the external dependency on both x86_64 and ARM64. Checked PE machine types, imports and MSVC Clippy for both architectures. Neither Windows build ran on Windows. The first Linux cross-build lacked OpenSSL. Vendored OpenSSL fixed it. Ubuntu 22.04 x86_64 under emulation and Debian 12 ARM64 containers passed settings import/restore with no Saves directory. Both passed UI verification and stopped at the missing game installation as expected. No Windows or Linux game, GPU, JVM, or sandbox launch was tested with these ZIPs. No Workshop, GitHub release, or notarization submission was made.
+
 ## Windows shell verification · 2026-12-16
 
 In Actions run 49730506802, Windows 11 ARM64 with Zulu 25.0.5+1.2 failed the synthetic game’s combined shell file assertion. No licensed game, bundled game JVM or GPU was used. The x64 build passed but did not run this isolation probe. Run 49732552190 reported one successful copy, then access denied at CMD deletion. The revised fixture tests profile exclusions via zombieguard.remove without expanding Windows permissions. Unix also tests direct shell deletion. The revised fixture passed on macOS arm64.

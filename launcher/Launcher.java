@@ -19,6 +19,7 @@ public final class Launcher {
         HOVER = new Color(0x28394a), GOLD = new Color(0xffaa60);
 
     static final List<String> SCREENS = List.of("auto", "1280x720", "1600x900", "1920x1080", "fullscreen");
+    static final boolean LPAC = Boolean.getBoolean("zombieguard.lpac");
     static final int MIN_GB = 2, DEFAULT_GB = 6, MAX_GB = 32;
     static final String VERSION_PATTERN = "[0-9]+(?:[.][0-9]+){1,3}";
     static final Path CONFIG = Path.of(System.getProperty("user.home"), ".zombieguard", "launcher.properties");
@@ -31,7 +32,11 @@ public final class Launcher {
     final JButton mods = button("", this::chooseMods);
     final JButton profiles = button("", this::chooseProfile);
     final JButton settings = button(tr("고급 옵션", "Advanced"), this::advanced);
-    final JButton transfer = button(tr("세이브 가져오기", "Import saves"), this::chooseImport);
+    final JButton transfer = button(tr("세이브 가져오기", "Import saves"), () -> {
+        if (this.session == null) chooseImport();
+        else previewCopy();
+    });
+    String pendingCopy;
     Options options;
     Profile profile;
     Process session;
@@ -195,6 +200,10 @@ public final class Launcher {
         if (!Files.isDirectory(folder, NOFOLLOW_LINKS)) throw new IOException("game version");
         boolean mac = System.getProperty("os.name").startsWith("Mac");
         Path root = mac ? folder.resolve("Project Zomboid.app/Contents") : folder;
+        if (System.getProperty("os.name").startsWith("Linux")
+                && !Files.exists(root.resolve("projectzomboid.jar"), NOFOLLOW_LINKS)
+                && Files.isDirectory(root.resolve("projectzomboid"), NOFOLLOW_LINKS))
+            root = root.resolve("projectzomboid");
         Path jar = root.resolve(mac ? "Java/projectzomboid.jar" : "projectzomboid.jar");
         if (!Files.isRegularFile(jar, NOFOLLOW_LINKS) || !jar.toRealPath().startsWith(folder.toRealPath()))
             throw new IOException("game version");
@@ -463,10 +472,16 @@ public final class Launcher {
         play.setForeground(INK);
         play.setBackground(GOLD);
         play.setEnabled(true);
-        multiplayer.setEnabled(true);
+        multiplayer.setEnabled(!LPAC);
+        if (LPAC) {
+            multiplayer.setText(tr("오프라인 전용", "Offline only"));
+            multiplayer.setToolTipText(tr("AppContainer 실험 모드", "Experimental AppContainer mode"));
+        }
         mods.setText(tr("모드", "Mods") + (options.selected.isEmpty() ? "" : "  " + options.selected.size()));
         mods.setEnabled(true);
         settings.setEnabled(true);
+        pendingCopy = null;
+        transfer.setText(tr("세이브 가져오기", "Import saves"));
         transfer.setEnabled(true);
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
     }
@@ -839,8 +854,8 @@ public final class Launcher {
                 button(tr("지금 백업", "Back up now"), () -> saveData(frame,List.of("backup"))),
                 button(tr("복원", "Restore"), this::chooseBackup), Box.createHorizontalGlue()));
         panel.add(Box.createVerticalStrut(9));
-        panel.add(label(tr("설정을 가져오면 현재 상태를 백업하고 키 설정, 음량, 화면, 모드 옵션을 바꿉니다.",
-                "Import backs up your data, then replaces controls, volume, display and mod options."),13,MUTE));
+        panel.add(label(tr("바뀌는 설정만 백업합니다. 세이브는 복사하지 않습니다.",
+                "Only affected settings are backed up. Saves are not copied."),13,MUTE));
         for (var c : panel.getComponents()) {
             if (c instanceof JComponent child) {
                 child.setAlignmentX(0);
@@ -876,7 +891,9 @@ public final class Launcher {
 
     record Backup(String id) {
         public String toString() {
-            return new java.text.SimpleDateFormat("yyyy-MM-dd  HH:mm:ss").format(new Date(Long.parseLong(id) / 1000));
+            var scope = id.endsWith("-settings") ? tr("설정만", "Settings only") : tr("월드와 설정", "Worlds and settings");
+            return new java.text.SimpleDateFormat("yyyy-MM-dd  HH:mm:ss")
+                    .format(new Date(Long.parseLong(id.substring(0, 16)) / 1000)) + "  ·  " + scope;
         }
     }
 
@@ -885,7 +902,7 @@ public final class Launcher {
         if (!Files.isDirectory(folder, NOFOLLOW_LINKS)) throw new IOException("backup folder");
         try (var files = Files.list(folder)) {
             return files.filter(p -> Files.isDirectory(p, NOFOLLOW_LINKS))
-                    .map(p -> p.getFileName().toString()).filter(s -> s.matches("[0-9]{16}"))
+                    .map(p -> p.getFileName().toString()).filter(s -> s.matches("[0-9]{16}(-settings)?"))
                     .sorted(Comparator.reverseOrder()).map(Backup::new).toList();
         }
     }
@@ -903,8 +920,8 @@ public final class Launcher {
         }
         var list = new Setting(items.stream().map(Backup::toString).toList(),0);
         if (ask(tr("백업 복원", "Restore backup"), tr("복원","Restore"), tr("취소","Cancel"),
-                label(tr("이 시점의 모든 월드와 설정으로 돌아갈까요?", "Restore all worlds and settings from this time?"),15,PRINT),
-                list,label(tr("현재 상태도 새 백업으로 남겨 둡니다.", "Your current data will also be backed up."),14,MUTE)))
+                label(tr("선택한 백업에 표시된 항목만 복원합니다.", "Restore only the data listed in the selected backup."),15,PRINT),
+                list,label(tr("복원할 항목의 현재 상태도 백업합니다.", "The affected data will be backed up first."),14,MUTE)))
             saveData(frame, List.of("restore", items.get(list.index).id()));
     }
 
@@ -1161,8 +1178,8 @@ public final class Launcher {
         body.add(scroll(list));
         var details = group(new BorderLayout(0,7));
         details.add(row(importSettings(), label(tr("키 설정, 음량, 화면, 모드 옵션을 교체합니다.", "Replaces controls, volume, display and mod options."),13,MUTE), Box.createHorizontalGlue()));
-        details.add(label(tr("게임 종료 후 가져오세요. 원본은 유지되고 현재 데이터는 자동 백업됩니다.",
-                "Close the game first. Originals are kept and current data is backed up."),13,MUTE),BorderLayout.SOUTH);
+        details.add(label(tr("게임 종료 후 가져오세요. 설정 가져오기는 설정만 백업합니다.",
+                "Close the game first. Importing settings backs up settings only."),13,MUTE),BorderLayout.SOUTH);
         body.add(details, BorderLayout.SOUTH);
         page(tr("세이브 가져오기","Import saves"), all, body, actions(submit,count));
         list.requestFocusInWindow();
@@ -1175,6 +1192,7 @@ public final class Launcher {
             if (parts.length != 3 || !parts[2].matches("[0-9]{1,2}")) return null;
             String label = switch (parts[1]) {
                 case "profile" -> tr("기존 월드와 설정 복사 중", "Copying current worlds and settings");
+                case "settings-backup" -> tr("기존 설정 백업 중", "Backing up current settings");
                 case "settings" -> tr("설정 가져오는 중", "Importing settings");
                 case "worlds" -> tr("선택한 월드 복사 중", "Copying selected worlds");
                 case "backup" -> tr("가져오기 전 상태 백업 중", "Backing up your previous data");
@@ -1364,12 +1382,18 @@ public final class Launcher {
                 tr("명령 직접 입력 · ", "Enter commands · ") + shell,
                 tr("설치 내역 및 개별 제거", "Installation history and removal"),
                 tr("게임 사본 초기화", "Reset game copy")});
+        if (LPAC) {
+            action.removeItemAt(2);
+            action.removeItemAt(1);
+        }
         if (!ask(tr("설치 셸 · ", "Install shell · ") + profile.name, tr("계속", "Continue"), tr("취소","Cancel"),
                 action, label(tr("처음 실행할 때 게임 사본을 만듭니다. 여유 공간을 확인하세요.",
                         "The first run copies game files. Check available disk space."),14,MUTE),
-                label(tr("셸은 임시 사본에서 실행됩니다. 네트워크와 세이브는 차단됩니다.",
+                label(LPAC ? tr("AppContainer에서는 제한 모드만 사용할 수 있습니다.", "Only restricted installation is available in AppContainer.") :
+                        tr("셸은 임시 사본에서 실행됩니다. 네트워크와 세이브는 차단됩니다.",
                         "Shell sessions use a disposable copy without network or save access."),14,MUTE))) return;
-        switch (action.getSelectedIndex()) {
+        int selected = action.getSelectedIndex();
+        switch (LPAC && selected > 0 ? selected + 2 : selected) {
             case 0, 1 -> installFile(action.getSelectedIndex() == 1, windows);
             case 2 -> shellCommands(shell, windows);
             case 3 -> history();
@@ -1576,11 +1600,32 @@ public final class Launcher {
         start(lastServer);
     }
 
+    void previewCopy() {
+        String text = pendingCopy;
+        if (text == null) return;
+        var preview = new JTextArea(text, 15, 60);
+        preview.setEditable(false);
+        preview.setLineWrap(true);
+        preview.setCaretPosition(0);
+        var cancel = tr("취소", "Cancel");
+        if (JOptionPane.showOptionDialog(frame, new JScrollPane(preview),
+                tr("게임에서 보낸 텍스트를 확인하세요", "Review text from the game"),
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE, null,
+                new Object[]{tr("복사", "Copy"), cancel}, cancel) != 0) return;
+        try {
+            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(
+                new java.awt.datatransfer.StringSelection(text), null);
+        } catch (IllegalStateException e) {
+            error(tr("클립보드가 사용 중입니다. 다시 시도하세요.", "Clipboard busy. Try again."));
+        }
+    }
+
     void start(String server) {
         profiles.setEnabled(false);
         play.setEnabled(false);
         multiplayer.setEnabled(false);
         settings.setEnabled(false);
+        transfer.setText(tr("오류 복사", "Copy error"));
         transfer.setEnabled(false);
         mods.setEnabled(false);
         play.setText(tr("시작 중…", "Starting…"));
@@ -1594,7 +1639,11 @@ public final class Launcher {
                     play.setBackground(new Color(0x993f3f));
                     play.setEnabled(true);
                 });
-            });
+            }, message -> SwingUtilities.invokeLater(() -> multiplayer.setText(message)), text ->
+                    SwingUtilities.invokeLater(() -> {
+                        pendingCopy = text;
+                        transfer.setEnabled(true);
+                    }));
             SwingUtilities.invokeLater(() -> {
                 if (steam && problem == null) System.exit(0);
                 idle();
@@ -1605,15 +1654,15 @@ public final class Launcher {
 
     // Steam and the Play button share the same settings, approval and save path.
     static String playGame(Profile profile, Options options, String exe, Path common, String server, boolean steam,
-                           java.util.function.Consumer<Process> started) {
+                           java.util.function.Consumer<Process> started, java.util.function.Consumer<String> progress,
+                           java.util.function.Consumer<String> copy) {
         try {
             ProcessBuilder command = options.command(exe, common, server, profile);
             Process child = steam ? new SteamSession().start(command) : command.start();
             started.accept(child);
             byte[] detail;
-            try (var in = child.getInputStream()) {
-                detail = in.readNBytes(8192);
-                in.transferTo(OutputStream.nullOutputStream());
+            try (var in = new BufferedInputStream(child.getInputStream())) {
+                detail = launchOutput(in, progress, copy);
             }
             int exit = child.waitFor();
             if (exit == 0 || exit == 130) return null;
@@ -1624,7 +1673,67 @@ public final class Launcher {
         }
     }
 
+    // Keep diagnostics bounded and show only launcher-defined messages.
+    static byte[] launchOutput(InputStream in, java.util.function.Consumer<String> progress,
+                               java.util.function.Consumer<String> copy) throws IOException {
+        var detail = new ByteArrayOutputStream();
+        var line = new ByteArrayOutputStream();
+        for (int ch; (ch = in.read()) != -1;) {
+            if (ch != '\n' && line.size() < 43702) {
+                line.write(ch);
+                continue;
+            }
+            String text = line.toString(StandardCharsets.US_ASCII).stripTrailing();
+            if (!text.startsWith("ZG_COPY ") && detail.size() < 8192) {
+                detail.write(line.toByteArray(), 0, Math.min(8192 - detail.size(), line.size()));
+                if (detail.size() < 8192) detail.write('\n');
+            }
+            line.reset();
+            if (ch != '\n') {
+                while ((ch = in.read()) != -1 && ch != '\n') {}
+                continue;
+            }
+            if (text.startsWith("ZG_COPY ")) {
+                try {
+                    byte[] bytes = Base64.getDecoder().decode(text.substring(8));
+                    if (bytes.length > 32768) continue;
+                    String value = new String(bytes, StandardCharsets.UTF_8)
+                        .replace("\r\n", "\n").replaceAll("[\\p{Cc}\\p{Cf}&&[^\\n\\t]]", "");
+                    if (!value.isBlank()) copy.accept(value);
+                } catch (IllegalArgumentException ignored) { /* malformed game data */ }
+                continue;
+            }
+            if (text.equals("ZG_CACHE done")) progress.accept(tr("게임 시작 중…", "Starting game…"));
+            else if (text.matches("ZG_CACHE [0-9]{1,9}"))
+                progress.accept(tr("파일 준비 중 ", "Preparing files ") + text.substring(9));
+        }
+        if (detail.size() < 8192 && !line.toString(StandardCharsets.US_ASCII).startsWith("ZG_COPY "))
+            detail.write(line.toByteArray(), 0, Math.min(8192 - detail.size(), line.size()));
+        return detail.toByteArray();
+    }
+
     static String failure(String reason, boolean hasMods) {
+        var gameExit = java.util.regex.Pattern.compile("(?m)^ZG_GAME_EXIT (-?[0-9]{1,10})$").matcher(reason);
+        if (gameExit.find())
+            return tr("게임 프로세스가 종료되었습니다. 종료 코드 ", "Game process exited with code ") + gameExit.group(1)
+                    + "\n" + tr("PowerShell에서 시작 검사 실행", "Run the startup check in PowerShell")
+                    + "\n.\\ZombieGuard.exe play-smoke 2>&1 | Out-String";
+        if (reason.contains("Windows offline only"))
+            return tr("AppContainer에서는 오프라인 게임과 제한 모드 설치만 가능합니다.",
+                    "AppContainer supports offline play and restricted installation only.");
+        if (reason.contains("Windows AppContainer sandbox self-test failed") && reason.contains("0xC0000142"))
+            return tr("격리 검사기에서 Windows DLL 초기화에 실패했습니다. 게임을 시작하지 않았습니다.",
+                    "Windows DLL initialization failed in the sandbox check. Game not started.") + " (0xC0000142)";
+        var stage = java.util.regex.Pattern.compile(
+                "Windows AppContainer launch: ([A-Za-z0-9(): ]{1,100}Win32 error [0-9]{1,10})").matcher(reason);
+        if (stage.find())
+            return tr("AppContainer 격리 검사 실패로 실행을 차단했습니다.", "Execution blocked: AppContainer isolation check failed.")
+                    + "\n" + stage.group(1);
+        if (reason.contains("Windows AppContainer") || (LPAC && reason.contains("sandbox self-test")))
+            return tr("AppContainer 격리 실패로 차단했습니다. PowerShell에서 .\\ZombieGuard.exe ready를 실행하세요.",
+                    "AppContainer isolation failed. Run .\\ZombieGuard.exe ready in PowerShell.");
+        if (reason.contains("BLOCKED:"))
+            return tr("격리 기능을 사용할 수 없어 실행을 차단했습니다.", "Launch blocked because sandboxing is unavailable.");
         if (reason.contains("mod storage limit"))
             return tr("모드를 준비할 공간이 부족합니다. 디스크 공간을 확보하거나 필요 없는 모드를 꺼 주세요.",
                     "Not enough space to prepare mods. Free up disk space or turn off unused mods.");
@@ -1653,8 +1762,12 @@ public final class Launcher {
                     "Select the original game version or use Mods → Install shell → Reset game copy and reinstall.");
         if (reason.contains("game version"))
             return tr("고급 옵션에서 설치된 게임 버전을 다시 선택하세요.", "Choose an installed version in Advanced.");
+        if (reason.contains("local agent JAR") || reason.contains("workshop.json")
+                || (reason.contains("agent JAR") && "local".equals(System.getProperty("zombieguard.package"))))
+            return tr("앱 파일을 확인할 수 없습니다. 테스트용은 -local.zip 전체를 새 폴더에 다시 풀어 주세요. 창작마당 구독은 필요 없습니다.",
+                    "App verification failed. For local testing, extract the entire -local.zip into a new folder. No Workshop subscription is needed.");
         if (reason.contains("Workshop") || reason.contains("agent JAR"))
-            return tr("Steam 다운로드가 끝나면 앱을 다시 여세요. 고급 옵션의 앱 버전과 창작마당 설명 첫 줄을 비교하세요.", "After Steam finishes downloading, reopen the app. Compare the version in Advanced with the first line of the Workshop description.");
+            return tr("배포용 앱에는 같은 버전의 창작마당 구독이 필요합니다. 게시 전 테스트는 -local.zip을 사용하세요.", "Release builds require the matching Workshop subscription. For testing before publication, use the -local.zip build.");
         if (reason.contains("mod") || hasMods)
             return tr("모드 목록에서 누락된 모드를 빼거나 모드를 끄고 다시 실행하세요.", "Remove missing mods or clear the list and try again.");
         return tr("게임을 시작하지 못했습니다. 게임 설치와 앱 버전을 확인하세요.", "Could not start. Check your game installation and app version.");
@@ -1703,7 +1816,7 @@ public final class Launcher {
                 SwingUtilities.invokeLater(() -> new Launcher(args[0], library, args[2], saved, steam, active));
                 return;
             }
-            problem = playGame(active, saved, args[0], library.resolve("common"), null, true, child -> {});
+            problem = playGame(active, saved, args[0], library.resolve("common"), null, true, child -> {}, message -> {}, text -> {});
             if (problem == null) System.exit(0);
         } catch (IOException | IllegalArgumentException e) {
             problem = tr("앱 설정을 읽을 수 없습니다. 이 파일을 확인하세요.\n",

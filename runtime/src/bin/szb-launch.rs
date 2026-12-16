@@ -57,9 +57,41 @@ fn main() -> ExitCode {
     match launch(&args) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
+            #[cfg(windows)]
+            if args.is_empty() || args.first().is_some_and(|arg| arg == "steam") {
+                startup_error(&format!("{error:#}"));
+            }
             eprintln!("ZombieGuard blocked: {error:#}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(windows)]
+fn startup_error(reason: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MB_ICONERROR, MB_SETFOREGROUND, MessageBoxW,
+    };
+    let hint = if reason.contains("SZB_GAME_DIR")
+        || reason.contains("steamapps") && reason.contains("game install")
+    {
+        "Steam 설정 → 저장 공간에서 Project Zomboid 설치 폴더와 드라이브 연결을 확인하세요.\nCheck the game library in Steam Settings → Storage."
+    } else if reason.contains("launcher UI") {
+        "ZIP 전체를 새 폴더에 풀고 다시 실행하세요.\nExtract the entire ZIP into a new folder."
+    } else if reason.contains("ASCII") || reason.contains("Windows JVM path") {
+        "앱을 영문 경로에 풀어 실행하세요.\nExtract the app to an ASCII-only path."
+    } else {
+        "Steam에서 게임 파일 무결성을 확인하세요.\nVerify the game files in Steam."
+    };
+    let message: Vec<_> = format!("{hint}\n\n{reason}\0").encode_utf16().collect();
+    // SAFETY: both strings are NUL terminated and live throughout this synchronous call.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            message.as_ptr(),
+            windows_sys::w!("ZombieGuard"),
+            MB_ICONERROR | MB_SETFOREGROUND,
+        );
     }
 }
 
@@ -134,6 +166,7 @@ fn launcher(steam: bool) -> Result<u8> {
             "-Dapple.awt.application.name=ZombieGuard",
             &format!("-Dzombieguard.version={version}"),
             &format!("-Dzombieguard.package={status}"),
+            &format!("-Dzombieguard.lpac={}", sandbox::appcontainer_mode()),
             "-jar",
         ])
         .arg(jvm_path(&ui)?)
@@ -173,6 +206,26 @@ fn launcher(steam: bool) -> Result<u8> {
         use std::os::unix::process::CommandExt;
         return Err(cmd.exec().into());
     }
+    #[cfg(windows)]
+    {
+        use std::io::Read;
+        let mut child = cmd
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .context("starting the bundled JVM")?;
+        let mut stderr = child.stderr.take().context("launcher diagnostics")?;
+        let mut detail = Vec::new();
+        stderr.by_ref().take(2048).read_to_end(&mut detail)?;
+        std::io::copy(&mut stderr, &mut std::io::sink())?;
+        let status = child.wait()?;
+        ensure!(
+            status.success(),
+            "Java launcher: {status}\n{}",
+            String::from_utf8_lossy(&detail)
+        );
+        Ok(0)
+    }
+    #[cfg(not(windows))]
     Ok(if cmd.status()?.success() { 0 } else { 1 })
 }
 
@@ -255,6 +308,10 @@ fn launch(args: &[String]) -> Result<u8> {
             "unsupported profile action"
         );
     }
+    if sandbox::appcontainer_mode() && matches!(mode, "multiplayer" | "multiplayer-ui" | "shell") {
+        eprintln!("BLOCKED: Windows offline only");
+        return Ok(78);
+    }
     if mode == "steam" {
         return launcher(true);
     }
@@ -304,7 +361,13 @@ fn launch(args: &[String]) -> Result<u8> {
         })
     });
     if matches!(mode, "backup" | "restore" | "import") {
-        let profile = Profile::open_for(key, false)?;
+        let profile = if (mode == "import" && inputs == ["settings"])
+            || (mode == "restore" && inputs[0].ends_with("-settings"))
+        {
+            Profile::open_settings(key)?
+        } else {
+            Profile::open_for(key, false)?
+        };
         let id = match mode {
             "restore" => profile.restore(&inputs[0])?,
             "import" => profile.import_with_progress(
@@ -326,7 +389,10 @@ fn launch(args: &[String]) -> Result<u8> {
     }
     let platform = sandbox::platform_support();
     if !platform.supported {
-        eprintln!("BLOCKED: {:?}", platform.reason);
+        eprintln!(
+            "BLOCKED: {}",
+            platform.reason.as_deref().unwrap_or("sandbox unavailable")
+        );
         return Ok(78);
     }
     let probe = std::env::current_exe()?
@@ -335,38 +401,26 @@ fn launch(args: &[String]) -> Result<u8> {
     let workspace = sandbox::Workspace::new()?;
     let opts = &workspace.opts;
     let staging = opts.root.join("readonly");
-    if mode == "ready" {
-        let game = game_for_java(&staging)?;
-        let exe = std::env::current_exe()?;
-        let (agent, config) = resolve_agent(&game.root, &package_file(&exe, "workshop.json"))?;
-        install_agent(&staging, &agent, Some(config.agent_sha256()))?;
-        let access = GameAccess {
-            java: &game.java,
-            readonly: std::slice::from_ref(&game.root),
-            cwd: &game.working_dir,
-            gui: true,
-            profile: None,
-            session: None,
-        };
-        let mut request = sandbox::request(&probe, opts, Some(&access))?;
-        let hash = sha256_bytes(format!("{request:?}").as_bytes());
-        sandbox::verify(&mut request, &hash)?;
-        println!("ready");
-        return Ok(0);
-    }
     let mut request = if mode == "probe" {
         sandbox::request(&probe, opts, None)?
     } else {
-        let mut game = game_for_java(&staging)?;
+        let mut game = if sandbox::appcontainer_mode() {
+            discover_game()?
+        } else {
+            game_for_java(&staging)?
+        };
         let multiplayer = matches!(mode, "multiplayer" | "multiplayer-ui");
-        let packaged =
-            multiplayer || matches!(mode, "play" | "play-ui" | "play-smoke" | "render-test");
+        let packaged = multiplayer
+            || matches!(
+                mode,
+                "ready" | "play" | "play-ui" | "play-smoke" | "render-test"
+            );
         let smoke = matches!(mode, "smoke" | "play-smoke");
         let run_mode = multiplayer || matches!(mode, "run" | "play" | "play-ui");
-        let (agent, expected_hash) = if packaged {
+        let (agent, config) = if packaged {
             let exe = std::env::current_exe()?;
             let (agent, config) = resolve_agent(&game.root, &package_file(&exe, "workshop.json"))?;
-            (agent, Some(config.agent_sha256().to_owned()))
+            (agent, Some(config))
         } else {
             (
                 require_regular_file(Path::new(&inputs[0]), "agent JAR")?,
@@ -374,7 +428,43 @@ fn launch(args: &[String]) -> Result<u8> {
             )
         };
         let home = opts.root.join("allowed");
-        let jar = install_agent(&staging, &agent, expected_hash.as_deref())?;
+        let jar = install_agent(
+            &staging,
+            &agent,
+            config.as_ref().map(PackageConfig::agent_sha256),
+        )
+        .context(if matches!(config, Some(PackageConfig::Local { .. })) {
+            "local agent JAR verification failed"
+        } else {
+            "agent JAR verification failed"
+        })?;
+        // Fail before preparing the Windows game cache or scanning Workshop.
+        // The final JVM probe still checks the actual profile and grants.
+        if mode == "ready" || (sandbox::appcontainer_mode() && mode == "play-ui") {
+            let access = GameAccess {
+                java: &game.java,
+                readonly: if sandbox::appcontainer_mode() {
+                    &[]
+                } else {
+                    std::slice::from_ref(&game.root)
+                },
+                cwd: if sandbox::appcontainer_mode() {
+                    &staging
+                } else {
+                    &game.working_dir
+                },
+                gui: true,
+                profile: None,
+                session: None,
+            };
+            let mut request = sandbox::request(&probe, opts, Some(&access))?;
+            let hash = sha256_bytes(format!("{request:?}").as_bytes());
+            sandbox::verify(&mut request, &hash)?;
+            if mode == "ready" {
+                println!("ready");
+                return Ok(0);
+            }
+        }
         let mut access = vec![game.root.clone()];
         let (heap, display, inputs) = if stop.is_some() {
             let (heap, display) = launch_settings(&inputs[0], &inputs[1])?;
@@ -417,10 +507,25 @@ fn launch(args: &[String]) -> Result<u8> {
         } else {
             None
         };
+        // Validate external mods before creating the default persistent profile.
+        let mut catalog = catalog::Catalog::new(sandbox::scan::check_batch_in);
+        let staged_ids = if mode == "test" {
+            Vec::new()
+        } else {
+            stage_mods(&staging.join("mods"), mod_inputs, &mut catalog.budget)?
+        };
+        if sandbox::appcontainer_mode() && key.is_none() {
+            let store = Profile::open(false)?;
+            environment::offline_default(&store, &mut game, &mut access)?;
+            profile = Some(store);
+        }
         let mut argv = jvm_args(&game, &home, heap)?;
+        if cfg!(windows) && mode == "play-smoke" {
+            argv.push("-Xlog:os=info:stdout".into());
+            argv.push("-Dorg.lwjgl.util.Debug=true".into());
+        }
         argv.extend(extras);
         let mut classpath = vec![PathBuf::from(jvm_path(&game.main_jar)?)];
-        let mut catalog = catalog::Catalog::new(check_batch);
         let zomboid = home.join("Zomboid");
         let main = if mode == "test" {
             let suite = require_real_dir(Path::new(&inputs[1]), "test suite")?;
@@ -428,6 +533,13 @@ fn launch(args: &[String]) -> Result<u8> {
                 suite.join("PatchedSuite.class").is_file(),
                 "missing test suite"
             );
+            let suite = if sandbox::appcontainer_mode() {
+                let dest = staging.join("suite");
+                snapshot(&suite, &dest, 0, &mut ModBudget::default())?;
+                dest
+            } else {
+                suite
+            };
             access.push(suite.clone());
             let suite = PathBuf::from(jvm_path(&suite)?);
             classpath.extend([suite.clone(), suite.join("deps/*")]);
@@ -438,7 +550,7 @@ fn launch(args: &[String]) -> Result<u8> {
             ));
             "PatchedSuite"
         } else {
-            let mut ids = stage_mods(&staging.join("mods"), mod_inputs, &mut catalog.budget)?;
+            let mut ids = staged_ids;
             fs::create_dir(&zomboid)?;
             if run_mode {
                 let store = match profile.take() {
@@ -478,7 +590,7 @@ fn launch(args: &[String]) -> Result<u8> {
                 #[cfg(unix)]
                 std::os::unix::fs::symlink(entry.path(), link)?;
                 #[cfg(windows)]
-                std::os::windows::fs::symlink_dir(entry.path(), link)?;
+                junction::create(entry.path(), link)?;
             }
             let options = zomboid.join("options.ini");
             if let Some(settings) = display {
@@ -520,6 +632,7 @@ fn launch(args: &[String]) -> Result<u8> {
         };
         let code = start()?;
         if code == 0
+            && run_mode
             && let Some(store) = profile
         {
             if interactive && key.is_none() {
@@ -559,6 +672,14 @@ fn launch_settings(memory: &str, display: &str) -> Result<(u32, Option<String>)>
 }
 
 fn jvm_args(game: &GameInstall, home: &Path, heap: u32) -> Result<Vec<String>> {
+    let mut libraries = jvm_path(&game.native_dir)?;
+    if cfg!(target_os = "linux") {
+        let root = jvm_path(&game.working_dir)?;
+        ensure!(!root.contains(':'), "invalid Java library path");
+        if root != libraries {
+            libraries = format!("{root}:{libraries}");
+        }
+    }
     let mut argv = vec![
         jvm_path(&game.java)?,
         "-Djava.awt.headless=true".into(),
@@ -570,7 +691,7 @@ fn jvm_args(game: &GameInstall, home: &Path, heap: u32) -> Result<Vec<String>> {
         "-XX:-CreateCoredumpOnCrash".into(),
         format!("-Xmx{heap}m"),
         "-XX:+UseZGC".into(),
-        format!("-Djava.library.path={}", jvm_path(&game.native_dir)?),
+        format!("-Djava.library.path={libraries}"),
         format!("-Duser.home={}", jvm_path(home)?),
         format!("-Djava.io.tmpdir={}", jvm_path(home)?),
     ];
@@ -725,6 +846,7 @@ fn install_agent(staging: &Path, agent: &Path, expected_sha256: Option<&str>) ->
 
 // Bound the whole session, including pinned mods and later save-specific requests.
 struct ModBudget {
+    payload: u64,
     entries: usize,
     bytes: u64,
 }
@@ -732,6 +854,7 @@ struct ModBudget {
 impl Default for ModBudget {
     fn default() -> Self {
         Self {
+            payload: 0,
             entries: 500_000,
             bytes: 64 << 30,
         }
@@ -755,6 +878,7 @@ impl ModBudget {
             .bytes
             .checked_sub(size.saturating_add(4096))
             .context("mod storage limit")?;
+        self.payload += size;
         Ok(())
     }
 }
@@ -844,6 +968,49 @@ fn snapshot(src: &Path, dst: &Path, depth: u8, limits: &mut ModBudget) -> Result
     Ok(())
 }
 
+// JVM output is untrusted. Forward only bounded text offers, never commands or raw logs.
+fn copy_offers(stream: impl std::io::Read, mut offer: impl FnMut(&str)) -> std::io::Result<()> {
+    use std::io::{BufRead, BufReader, Read};
+    let mut input = BufReader::new(stream);
+    let mut line = Vec::new();
+    let mut last = None::<std::time::Instant>;
+    loop {
+        line.clear();
+        if input.by_ref().take(43702).read_until(b'\n', &mut line)? == 0 {
+            return Ok(());
+        }
+        if !line.ends_with(b"\n") {
+            input.skip_until(b'\n')?;
+            continue;
+        }
+        let Some(data) = line.strip_prefix(b"ZG_COPY ") else {
+            continue;
+        };
+        let data = data.trim_ascii_end();
+        if !data.is_empty()
+            && data.len() <= 43692
+            && data
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(b))
+            && last.is_none_or(|at| at.elapsed().as_millis() >= 250)
+        {
+            last = Some(std::time::Instant::now());
+            offer(std::str::from_utf8(data).expect("ASCII"));
+        }
+    }
+}
+
+#[test]
+fn only_bounded_copy_offers() {
+    let input = format!(
+        "ZG_COPY bad!\n{}ZG_COPY eA==\nZG_COPY YQ==\r\nZG_COPY Yg==\n",
+        "x".repeat(50000)
+    );
+    let mut got = Vec::new();
+    copy_offers(input.as_bytes(), |data| got.push(data.to_owned())).unwrap();
+    assert_eq!(got, ["YQ=="]);
+}
+
 fn run(
     request: v1::ContainerRequest,
     mode: &str,
@@ -857,7 +1024,7 @@ fn run(
     if stop.as_ref().is_some_and(|s| s.is_finished()) {
         return Ok(130);
     }
-    let mut child = v1::spawn(request, Default::default())?;
+    let mut child = sandbox::spawn(request)?;
     if !child.warnings().is_empty() {
         child.kill()?;
         bail!("MXC warnings: {:?}", child.warnings());
@@ -866,11 +1033,11 @@ fn run(
         // The agent sees EOF on Stop or if the supervisor itself disappears.
         let mut input = Some(child.take_stdin().context("missing game control pipe")?);
         let mut deadline = None;
-        for mut stream in [child.take_stdout(), child.take_stderr()]
-            .into_iter()
-            .flatten()
-        {
-            std::thread::spawn(move || std::io::copy(&mut stream, &mut std::io::sink()));
+        if let Some(stdout) = child.take_stdout() {
+            std::thread::spawn(move || copy_offers(stdout, |data| eprintln!("ZG_COPY {data}")));
+        }
+        if let Some(mut stderr) = child.take_stderr() {
+            std::thread::spawn(move || std::io::copy(&mut stderr, &mut std::io::sink()));
         }
         // Keep Stop responsive while a selected mod is being copied and inspected.
         return std::thread::scope(|scope| {
@@ -895,6 +1062,10 @@ fn run(
                     bail!("mod check stopped");
                 }
                 if let Some(code) = child.try_wait()? {
+                    #[cfg(windows)]
+                    if code != 0 && deadline.is_none() {
+                        eprintln!("ZG_GAME_EXIT {code}");
+                    }
                     return Ok(u8::try_from(code)?);
                 }
                 if deadline.is_none() && cancel.is_finished() {
@@ -944,7 +1115,17 @@ fn run(
         };
     }
 
-    // Bound the untrusted JVM's output. MXC drains stderr during wait().
+    // Keep diagnostic stderr separate from stdout success markers.
+    #[cfg(windows)]
+    let errors = {
+        let mut stream = child.take_stderr().context("missing JVM stderr")?;
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            stream.by_ref().take(32768).read_to_end(&mut bytes)?;
+            std::io::copy(&mut stream, &mut std::io::sink())?;
+            Ok::<_, std::io::Error>(bytes)
+        })
+    };
     const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
     let stdout = child.take_stdout().context("missing JVM stdout")?;
     let (tx, rx) = std::sync::mpsc::channel();
@@ -963,6 +1144,18 @@ fn run(
     for line in output.lines() {
         println!("{}", line.replace(char::is_control, ""));
     }
+    // Some game startup failures exit with status 0 before the callback.
+    // Diagnostic commands drain stderr even on a nominally successful exit.
+    #[cfg(windows)]
+    for line in String::from_utf8_lossy(
+        &errors
+            .join()
+            .map_err(|_| anyhow::anyhow!("JVM diagnostics interrupted"))??,
+    )
+    .lines()
+    {
+        eprintln!("JVM stderr: {}", line.replace(char::is_control, ""));
+    }
     ensure!(
         matches!(outcome, WaitResult::Exited(0)),
         "JVM failed: {outcome:?}"
@@ -979,6 +1172,10 @@ fn run(
     }
     if mode == "render-test" {
         ensure!(
+            !output.contains("A fatal error has been detected by the Java Runtime Environment"),
+            "JVM crash during rendering or shutdown"
+        );
+        ensure!(
             output
                 .lines()
                 .filter(|line| line.ends_with("> SZB_RENDER frames=90"))
@@ -987,6 +1184,7 @@ fn run(
                 && !output.contains("SceneShaderStore.defaultShader"),
             "first screen failed to render"
         );
+        println!("ZombieGuard render-test passed after JVM exit");
     }
     Ok(0)
 }

@@ -33,8 +33,23 @@ struct Summary {
 }
 
 pub fn check_batch(dir: &Path) -> Result<()> {
-    let job = Job::Batch(require_real_dir(dir, "mod batch")?);
-    let summary: Summary = serde_json::from_slice(&run(&job, 256)?)?;
+    check_batch_in(dir, None)
+}
+
+pub fn check_batch_in(dir: &Path, prepared: Option<&super::Workspace>) -> Result<()> {
+    let dir = require_real_dir(dir, "mod batch")?;
+    let data = if let Some(scan) = prepared {
+        ensure!(
+            super::appcontainer_mode()
+                && dir.parent() == Some(scan.opts.root.join("readonly").as_path()),
+            "invalid scanner staging"
+        );
+        // The launcher populated this fresh scanner-only tree directly.
+        run_staged(scan, &Job::Batch(dir), 256)?
+    } else {
+        run_in(&super::Workspace::new()?, &Job::Batch(dir), 256)?
+    };
+    let summary: Summary = serde_json::from_slice(&data)?;
     ensure!(
         summary.severity != Some(Severity::Critical)
             && summary.severity.is_some() == (summary.findings > 0)
@@ -59,7 +74,46 @@ pub fn report(paths: &[PathBuf]) -> Result<ScanReport> {
             }
         })
         .collect::<Result<Vec<_>>>()?;
-    let report: ScanReport = serde_json::from_slice(&run(&Job::Report(inputs), 64 << 20)?)?;
+    let workspace = super::Workspace::new()?;
+    let job = Job::Report(inputs);
+    let mut report: ScanReport = serde_json::from_slice(&run_in(&workspace, &job, 64 << 20)?)?;
+    if super::appcontainer_mode()
+        && let Job::Report(inputs) = job
+    {
+        // Restore caller paths in the standalone report before the copies disappear.
+        let base = workspace.opts.root.join("readonly");
+        for target in &mut report.targets {
+            let relative = target.path.strip_prefix(&base)?;
+            let mut parts = relative.components();
+            let index: usize = parts
+                .next()
+                .and_then(|p| p.as_os_str().to_str())
+                .and_then(|s| s.strip_prefix("input-"))
+                .context("invalid scan target")?
+                .parse()?;
+            let source = inputs.get(index).context("unknown scan target")?;
+            let rest = parts
+                .as_path()
+                .strip_prefix(source.file_name().context("scan input name")?)?;
+            let original = if rest.as_os_str().is_empty() {
+                source.clone()
+            } else {
+                source.join(rest)
+            };
+            let old = target.path.to_string_lossy();
+            for finding in &mut target.findings {
+                if let Some(suffix) = finding.location.strip_prefix(old.as_ref()) {
+                    finding.location = format!("{}{suffix}", original.display());
+                }
+            }
+            target.path = original;
+        }
+        report.findings = report
+            .targets
+            .iter()
+            .flat_map(|t| t.findings.iter().cloned())
+            .collect();
+    }
     ensure!(report.schema == SCAN_SCHEMA, "invalid scanner report");
     Ok(report)
 }
@@ -73,10 +127,6 @@ pub fn request(
     build_request(probe, opts, None, Some((scanner, inputs)), false)
 }
 
-fn run(job: &Job, limit: u64) -> Result<Vec<u8>> {
-    run_in(&super::Workspace::new()?, job, limit)
-}
-
 pub fn install(workspace: &super::Workspace, script: String) -> Result<()> {
     let reply = run_in(workspace, &Job::Install(script), 128)?;
     ensure!(
@@ -88,20 +138,82 @@ pub fn install(workspace: &super::Workspace, script: String) -> Result<()> {
 }
 
 pub fn shell(workspace: &mut super::Workspace, script: String) -> Result<()> {
-    // cmd.exe is the workload here. Retain a denied executable control for this policy.
-    #[cfg(windows)]
-    {
-        let system = std::env::var("SystemRoot")?;
-        workspace.opts.exec_target = Some(require_regular_file(
-            &Path::new(&system).join("System32/reg.exe"),
-            "shell control",
-        )?);
-    }
+    ensure!(!cfg!(windows), "Windows shell disabled");
     run_in(workspace, &Job::Shell(script), 0)?;
     Ok(())
 }
 
+pub const MAX_INPUT_BYTES: u64 = 8 << 30;
+pub const MAX_INPUT_ENTRIES: usize = 200_000;
+
+fn copy_input(
+    src: &Path,
+    dst: &Path,
+    depth: u8,
+    bytes: &mut u64,
+    entries: &mut usize,
+) -> Result<()> {
+    ensure!(depth < 64 && *entries > 0, "scan input too large");
+    *entries -= 1;
+    if src.is_dir() {
+        require_real_dir(src, "scan directory")?;
+        std::fs::create_dir(dst)?;
+        for item in std::fs::read_dir(src)? {
+            let item = item?;
+            copy_input(
+                &item.path(),
+                &dst.join(item.file_name()),
+                depth + 1,
+                bytes,
+                entries,
+            )?;
+        }
+    } else {
+        let file = crate::integrity::open_regular(src)?;
+        let len = file.metadata()?.len();
+        *bytes = bytes.checked_sub(len).context("scan input too large")?;
+        let mut out = std::fs::File::create_new(dst)?;
+        ensure!(
+            std::io::copy(&mut file.take(len + 1), &mut out)? == len,
+            "scan input changed"
+        );
+    }
+    Ok(())
+}
+
 fn run_in(workspace: &super::Workspace, job: &Job, limit: u64) -> Result<Vec<u8>> {
+    let staged;
+    let job = if super::appcontainer_mode() {
+        let mut remaining = MAX_INPUT_BYTES;
+        let mut entries = MAX_INPUT_ENTRIES;
+        let mut copy = |source: &Path, index: usize| -> Result<PathBuf> {
+            let parent = workspace.opts.root.join(format!("readonly/input-{index}"));
+            ensure!(!parent.starts_with(source), "scan input includes workspace");
+            std::fs::create_dir(&parent)?;
+            let target = parent.join(source.file_name().context("scan input name")?);
+            copy_input(source, &target, 0, &mut remaining, &mut entries)?;
+            Ok(target)
+        };
+        staged = match job {
+            Job::Batch(dir) => Job::Batch(copy(dir, 0)?),
+            Job::Report(paths) => Job::Report(
+                paths
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| copy(p, i))
+                    .collect::<Result<_>>()?,
+            ),
+            Job::Install(script) => Job::Install(script.clone()),
+            Job::Shell(_) => anyhow::bail!("Windows offline only"),
+        };
+        &staged
+    } else {
+        job
+    };
+    run_staged(workspace, job, limit)
+}
+
+fn run_staged(workspace: &super::Workspace, job: &Job, limit: u64) -> Result<Vec<u8>> {
     let inputs = match job {
         Job::Shell(_) | Job::Install(_) => &[][..],
         Job::Batch(dir) => std::slice::from_ref(dir),
@@ -115,14 +227,14 @@ fn run_in(workspace: &super::Workspace, job: &Job, limit: u64) -> Result<Vec<u8>
     let sibling =
         |name: &str| exe.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     let probe = require_regular_file(&sibling("szb-probe"), "scanner sandbox probe")?;
-    // The MXC host imports shell32 on Windows. Keep those imports out of
-    // the worker so it can start with Win32k disabled.
+    // Keep desktop imports out of the headless Windows worker.
     let worker = if cfg!(windows) {
         "szb-scan-worker"
     } else {
         "szb-scan"
     };
     let scanner = require_regular_file(&sibling(worker), "mod scanner")?;
+    let scanner = super::staged_exe(&workspace.opts, &scanner)?;
     let opts = &workspace.opts;
     // Never grant the game a path into this job or put mod names in a shell command.
     std::fs::write(
@@ -132,12 +244,12 @@ fn run_in(workspace: &super::Workspace, job: &Job, limit: u64) -> Result<Vec<u8>
     let shell = matches!(job, Job::Shell(_));
     let request = build_request(&probe, opts, None, Some((&scanner, inputs)), shell)?;
     let request = verified_command(request, &[utf8(&scanner)?, "--worker".into()], Some(75_000))?;
-    let mut child = v1::spawn(request, Default::default())?;
+    let mut child = super::spawn(request)?;
     if !child.warnings().is_empty() {
         child.kill()?;
         anyhow::bail!("scanner isolation warnings: {:?}", child.warnings());
     }
-    // Do not let the worker open inputs until MXC has accepted the policy.
+    // Do not let the worker open inputs until the sandbox has accepted the policy.
     child
         .take_stdin()
         .context("no scanner control pipe")?
@@ -244,6 +356,20 @@ pub fn worker() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_scan_snapshots_are_bounded_and_independent() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let src = tmp.path().join("file");
+        let dst = tmp.path().join("snapshot");
+        std::fs::write(&src, b"test")?;
+        assert!(copy_input(&src, &dst, 0, &mut 3, &mut 1).is_err());
+        assert!(copy_input(&src, &dst, 0, &mut 4, &mut 0).is_err());
+        copy_input(&src, &dst, 0, &mut 4, &mut 1)?;
+        std::fs::write(&src, b"changed")?;
+        assert_eq!(std::fs::read(&dst)?, b"test");
+        Ok(())
+    }
 
     #[test]
     fn scan_summary_requires_an_explicit_severity_and_no_extra_fields() {

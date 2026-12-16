@@ -29,6 +29,37 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ModJarInjectorTest {
     @Test
+    void stagedJarRequiresMatchingReadOnlyFile(@TempDir Path root) throws IOException {
+        Path home = Files.createDirectories(root.resolve("allowed"));
+        Path source = Files.createDirectories(root.resolve("readonly/mods/Test/libs")).resolve("mod.jar");
+        Files.writeString(source, "approved");
+        Path mod = Files.createDirectories(home.resolve("Zomboid/mods/Test/libs")).resolve("mod.jar");
+        Files.createLink(mod, source);
+        assertEquals(source, Loader.stagedJar(home, mod));
+        Files.delete(mod);
+        Files.writeString(mod, "substituted");
+        assertThrows(IOException.class, () -> Loader.stagedJar(home, mod));
+        assertThrows(IOException.class, () -> Loader.stagedJar(home, Files.createFile(root.resolve("foreign.jar"))));
+    }
+
+    @Test
+    void legacyClassPrefetchCannotInspectOrModifyTheJvm() throws Exception {
+        var field = Loader.class.getDeclaredField("g_instrumentation");
+        field.setAccessible(true);
+        var legacy = (Instrumentation) field.get(null);
+        assertNull(Loader.getInstrumentation());
+        assertEquals(0, legacy.getAllLoadedClasses().length);
+        assertFalse(legacy.isModifiableClass(Loader.class));
+        assertFalse(legacy.isRedefineClassesSupported());
+        assertFalse(legacy.isRetransformClassesSupported());
+        assertThrows(SecurityException.class, () -> legacy.addTransformer(null));
+        assertThrows(SecurityException.class, () -> legacy.redefineClasses());
+        assertThrows(SecurityException.class, () -> legacy.retransformClasses(Loader.class));
+        assertThrows(SecurityException.class, () -> legacy.appendToSystemClassLoaderSearch(null));
+        assertThrows(SecurityException.class, () -> legacy.getInitiatedClasses(null));
+    }
+
+    @Test
     void onlyExactGamePatchesAreAllowed() throws Exception {
         assertTrue(PatchEngine.allowedTarget("zombie.GameWindow", "init"));
         assertTrue(PatchEngine.allowedTarget("org.lwjglx.opengl.Display", "update"));

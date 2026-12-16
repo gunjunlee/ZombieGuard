@@ -1,10 +1,12 @@
 //! Closed-game backups live outside all writable game paths. Keep the profile lock throughout.
-use super::{Profile, directory};
+use super::{MAX_INI, Profile, directory, import::IMPORT_SETTINGS, read_ini};
+use crate::integrity::sha256_bytes;
 use crate::integrity::{is_reparse_or_symlink, open_regular, require_real_dir};
 use anyhow::{Result, ensure};
 #[cfg(unix)]
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -82,6 +84,19 @@ pub(super) fn replace_directory(live: &Path, fresh: &Path) -> Result<()> {
     Ok(())
 }
 
+type Settings = BTreeMap<String, Option<Vec<u8>>>;
+
+fn replace_ini(path: &Path, data: Option<&[u8]>) -> Result<()> {
+    if let Some(bytes) = data {
+        let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+        file.write_all(bytes)?;
+        file.persist(path)?;
+    } else if path.try_exists()? {
+        fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
 impl Profile {
     fn backups(&self) -> Result<std::path::PathBuf> {
         directory(&self.root.with_file_name("backups"))
@@ -104,11 +119,22 @@ impl Profile {
             |_| Ok(true),
             copied,
         )?;
+        self.commit_backup(pending, hash, "")
+    }
+
+    fn commit_backup(
+        &self,
+        pending: tempfile::TempDir,
+        hash: String,
+        suffix: &str,
+    ) -> Result<String> {
+        let backups = self.backups()?;
         fs::write(pending.path().join("sha256"), hash)?;
-        let id = SystemTime::now()
+        let mut id = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)?
             .as_micros()
             .to_string();
+        id.push_str(suffix);
         #[cfg(windows)]
         fs::rename(pending.path(), backups.join(&id))?;
         #[cfg(unix)]
@@ -122,9 +148,39 @@ impl Profile {
         Ok(id)
     }
 
+    // Record only the touched preferences, including which ones did not exist.
+    pub(super) fn apply_settings(&self, next: Settings, ready: impl FnOnce()) -> Result<String> {
+        ensure!(!next.is_empty(), "damaged backup");
+        require_real_dir(&self.root.join("Lua"), "profile settings")?;
+        let mut old = Settings::new();
+        for (name, bytes) in &next {
+            ensure!(
+                IMPORT_SETTINGS.contains(&name.as_str())
+                    && bytes.as_ref().is_none_or(|b| b.len() as u64 <= MAX_INI),
+                "damaged backup"
+            );
+            old.insert(name.clone(), read_ini(&self.root.join(name))?);
+        }
+        let pending = tempfile::tempdir_in(self.backups()?)?;
+        let bytes = serde_json::to_vec(&old)?;
+        fs::write(pending.path().join("settings.json"), &bytes)?;
+        let undo = self.commit_backup(pending, sha256_bytes(&bytes), "-settings")?;
+        ready();
+        for (name, bytes) in &next {
+            if let Err(err) = replace_ini(&self.root.join(name), bytes.as_deref()) {
+                for (key, prior) in old.range(..name.clone()).rev() {
+                    replace_ini(&self.root.join(key), prior.as_deref())?;
+                }
+                return Err(err);
+            }
+        }
+        Ok(undo)
+    }
+
     pub fn restore(&self, id: &str) -> Result<String> {
+        let stamp = id.strip_suffix("-settings").unwrap_or(id);
         ensure!(
-            id.len() == 16 && id.bytes().all(|c| c.is_ascii_digit()),
+            stamp.len() == 16 && stamp.bytes().all(|c| c.is_ascii_digit()),
             "invalid backup"
         );
         let backups = self.backups()?;
@@ -133,6 +189,18 @@ impl Profile {
         open_regular(&saved.join("sha256"))?
             .take(65)
             .read_to_string(&mut expected)?;
+        if stamp != id {
+            let limit = MAX_INI * 4 * IMPORT_SETTINGS.len() as u64 + 1024;
+            let mut bytes = Vec::new();
+            open_regular(&saved.join("settings.json"))?
+                .take(limit + 1)
+                .read_to_end(&mut bytes)?;
+            ensure!(
+                bytes.len() as u64 <= limit && sha256_bytes(&bytes) == expected,
+                "damaged backup"
+            );
+            return self.apply_settings(serde_json::from_slice(&bytes)?, || {});
+        }
         let pending = tempfile::tempdir_in(&backups)?;
         let restored = pending.path().join("profile");
         ensure!(

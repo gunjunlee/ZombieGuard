@@ -47,6 +47,21 @@ public class Loader {
         MAIN
     }
 
+    // Older mods reflect on this field for class prefetch. No classes or JVM capability
+    // are exported. The handler must never capture or delegate to the startup agent.
+    @SuppressWarnings("unused")
+    private static final Instrumentation g_instrumentation = (Instrumentation)
+        java.lang.reflect.Proxy.newProxyInstance(Instrumentation.class.getClassLoader(),
+            new Class<?>[]{Instrumentation.class}, (proxy, method, args) -> switch (method.getName()) {
+                case "getAllLoadedClasses" -> new Class<?>[0];
+                case "isRedefineClassesSupported", "isRetransformClassesSupported",
+                     "isNativeMethodPrefixSupported", "isModifiableClass", "isModifiableModule" -> false;
+                case "equals" -> proxy == args[0];
+                case "hashCode" -> System.identityHashCode(proxy);
+                case "toString" -> "ZombieGuard (instrumentation unavailable)";
+                default -> throw new SecurityException("JVM instrumentation is unavailable to mods");
+            });
+
     private static Instrumentation instrumentation;
     private static final StackWalker CALLER = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
 
@@ -477,7 +492,7 @@ public class Loader {
                 continue;
             }
             try {
-                Path jarCanonicalPath = preloadMod.jarPath().toRealPath();
+                Path jarCanonicalPath = resolveJar(preloadMod.jarPath());
                 Logger.info("Preloading pkg '" + javaPkgName + "' from " + jarCanonicalPath);
                 if (!Files.isRegularFile(jarCanonicalPath)) {
                     Logger.warn("Preload pkg '" + javaPkgName + "': JAR not found at " + jarCanonicalPath + "; removing.");
@@ -533,6 +548,34 @@ public class Loader {
         }
     }
 
+    // Windows NIO enumerates private ancestors in toRealPath. Resolve the
+    // launcher's mod junction only against its immutable staging directory.
+    static Path resolveJar(Path path) throws IOException {
+        if (!"windows-appcontainer".equals(System.getenv("SZB_SANDBOX_BACKEND"))) {
+            return path.toRealPath();
+        }
+        return stagedJar(Path.of(System.getenv("HOME")), path);
+    }
+
+    static Path stagedJar(Path home, Path path) throws IOException {
+        Path staging = home.resolveSibling("readonly");
+        Path mods = home.resolve("Zomboid/mods");
+        Path target = path.toAbsolutePath().normalize();
+        if (target.startsWith(mods)) {
+            target = staging.resolve("mods").resolve(mods.relativize(target));
+        }
+        if (!target.startsWith(staging) || !Files.isRegularFile(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                || !Files.isSameFile(path, target)) {
+            throw new IOException("JAR does not match staged file");
+        }
+        for (Path dir = target.getParent(); dir != null && dir.startsWith(staging); dir = dir.getParent()) {
+            if (!Files.isDirectory(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Untrusted JAR directory");
+            }
+        }
+        return target;
+    }
+
     // called by Agent and Loader
     static boolean loadJar(Path jarPath, String packageName, String approvedHash, Phase phase) {
         if (!Files.isRegularFile(jarPath)) {
@@ -544,7 +587,7 @@ public class Loader {
             return false;
         }
         try {
-            jarPath = jarPath.toRealPath();
+            jarPath = resolveJar(jarPath);
         } catch (IOException e) {
             Logger.error("Cannot resolve canonical path for " + jarPath + ": " + e);
             return false;
@@ -610,7 +653,7 @@ public class Loader {
             try {
                 TransformedJar transformed = jarBytes != null
                         ? Pipeline.transformPatchJar(jarBytes, packageName)
-                        : Pipeline.transformPatchJar(cacheKey, packageName);
+                        : Pipeline.transformPatchJar(Files.readAllBytes(cacheKey), packageName);
                 if (jarBytes == null) {
                     PatchEngine.validateMod(transformed);
                 }
@@ -999,7 +1042,7 @@ public class Loader {
             Path canonicalJarPath = null;
             if (ctx.jarPath != null) {
                 try {
-                    canonicalJarPath = ctx.jarPath.toRealPath();
+                    canonicalJarPath = resolveJar(ctx.jarPath);
                 } catch (IOException e) {
                     Logger.error("Cannot resolve canonical path for " + ctx.jarPath + ": " + e);
                     shouldSkip = true;

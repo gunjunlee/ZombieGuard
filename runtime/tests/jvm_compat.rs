@@ -1,12 +1,11 @@
 //! Run explicitly via SZB_TEST_MXC=1 bash scripts/ci-java.sh.
 use anyhow::{Result, ensure};
-use mxc_sdk::v1::{self, WaitResult};
+use mxc_sdk::v1::WaitResult;
 use secure_zombie_buddy::{
     integrity::{require_real_dir, require_regular_file},
-    probe::prepare_fixtures,
     sandbox::{self, GameAccess, jvm_path},
 };
-use std::{net::TcpListener, path::Path};
+use std::path::Path;
 
 #[test]
 #[ignore = "requires explicit JDK fixtures"]
@@ -29,6 +28,40 @@ fn run_in_sandbox(gui: bool, library: &str) -> Result<()> {
     // setup-java may expose the trusted tool cache through a version symlink.
     let jdk = std::fs::canonicalize(std::env::var("SZB_TEST_JDK")?)?;
     let files = require_real_dir(Path::new(&std::env::var("SZB_TEST_FIXTURES")?), "fixtures")?;
+    let workspace = sandbox::Workspace::new()?;
+    let opts = workspace.opts.clone();
+    let native = require_regular_file(Path::new(&std::env::var(library)?), "JNI")?;
+    #[cfg(windows)]
+    let (jdk, files, native) = {
+        fn stage(src: &Path, dst: &Path) -> Result<()> {
+            if src.is_dir() {
+                require_real_dir(src, "fixture dir")?;
+                std::fs::create_dir(dst)?;
+                for item in std::fs::read_dir(src)? {
+                    let item = item?;
+                    stage(&item.path(), &dst.join(item.file_name()))?;
+                }
+            } else {
+                std::io::copy(
+                    &mut secure_zombie_buddy::integrity::open_regular(src)?,
+                    &mut std::fs::File::create_new(dst)?,
+                )?;
+            }
+            Ok(())
+        }
+        let dir = opts.root.join("readonly");
+        let dest = dir.join("jdk");
+        for name in ["bin", "lib", "conf", "release"] {
+            std::fs::create_dir_all(&dest)?;
+            stage(&jdk.join(name), &dest.join(name))?;
+        }
+        for name in ["classes", "guard-agent.jar", "compat-agent.jar"] {
+            stage(&files.join(name), &dir.join(name))?;
+        }
+        let dll = dir.join(native.file_name().unwrap());
+        stage(&native, &dll)?;
+        (dest, dir, dll)
+    };
     let java = require_regular_file(
         &jdk.join(format!("bin/java{}", std::env::consts::EXE_SUFFIX)),
         "java",
@@ -37,18 +70,8 @@ fn run_in_sandbox(gui: bool, library: &str) -> Result<()> {
         java.starts_with(&jdk),
         "JDK executable outside installation"
     );
-    let native = require_regular_file(Path::new(&std::env::var(library)?), "JNI")?;
     let probe = Path::new(env!("CARGO_BIN_EXE_szb-probe"));
 
-    let temp = tempfile::tempdir()?;
-    let base = temp.path();
-    let mut opts = prepare_fixtures(
-        &base.join(if gui { "게임 설정" } else { "fixtures" }),
-        &base.join("secret"),
-        &base.join("protected"),
-    )?;
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    opts.network_target = Some(listener.local_addr()?);
     let home = opts.root.join("allowed");
     let mut argv = vec![
         jvm_path(&java)?,
@@ -83,7 +106,7 @@ fn run_in_sandbox(gui: bool, library: &str) -> Result<()> {
         session: None,
     };
     let req = sandbox::verified_jvm(probe, &opts, &access, &argv, Some(60_000))?;
-    let result = v1::run(req, Default::default())?;
+    let result = sandbox::capture(req)?;
     let log = format!(
         "{}\n{}",
         String::from_utf8_lossy(&result.stdout),

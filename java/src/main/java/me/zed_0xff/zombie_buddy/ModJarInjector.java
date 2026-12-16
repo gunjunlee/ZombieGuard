@@ -69,7 +69,7 @@ final class ModJarInjector {
         if (!toInject.isEmpty()) {
             ProtectionDomain domain = null;
             if (source != null) {
-                var origin = new CodeSource(source.toRealPath().toUri().toURL(), (Certificate[]) null);
+                var origin = new CodeSource(Loader.resolveJar(source).toUri().toURL(), (Certificate[]) null);
                 domain = new ProtectionDomain(origin, null, parent, null);
                 appendResources(jar.resources(), packageName);
             }

@@ -40,7 +40,16 @@ def check_transfers(exe, home):
     invoke(a, "import", "worlds", "Sandbox/한글 월드")
     assert (data / "Saves/Sandbox/한글 월드/players.db").read_bytes() == b"data"
     assert not (data / "options.ini").exists()
-    invoke(a, "import", "settings")
+    settings = invoke(a, "import", "settings")
+    assert settings.endswith("-settings")
+    assert not (profiles / a / "backups" / settings / "profile").exists()
+    player = data / "Saves/Sandbox/한글 월드/players.db"
+    player.write_bytes(b"new progress")
+    redo = invoke(a, "restore", settings)
+    assert not (data / "options.ini").exists() and player.read_bytes() == b"new progress"
+    invoke(a, "restore", redo)
+    assert player.read_bytes() == b"new progress"
+    player.write_bytes(b"data")
     assert (data / "options.ini").read_bytes() == b"volume=8"
     invoke(b, "restore", before, ok=False)
     undo = invoke(a, "restore", before)
@@ -95,6 +104,11 @@ def check_profiles(base, exe, env, guard, home):
         "local": True, "agent_sha256": hashlib.sha256(guard.read_bytes()).hexdigest()
     }))
 
+    if os.name == "nt":
+        result = subprocess.check_output([base / exe.name, "ready"], env=env, timeout=120)
+        if result.strip() != b"ready":
+            raise SystemExit("Windows packaged AppContainer readiness check failed")
+
     # PZ resolves Lua files to their real paths before looking them up relative to cwd.
     work = Path(env["SZB_GAME_DIR"])
     if platform.system() == "Darwin":
@@ -127,16 +141,12 @@ def check_profiles(base, exe, env, guard, home):
     secret = home / "outside.txt"
     secret.write_text("outside")
     if os.name == "nt":
-        recipe = rf"""@echo off
-if exist "{secret}" exit /b 11
-if defined SZB_HOST_SECRET exit /b 12
-if not exist media\settings.txt exit /b 13
-for %%F in (settings) do copy /B /Y "%MOD_DIR%\input.txt" "media\%%F.txt"
-if errorlevel 1 exit /b 14
->zombieguard.remove echo media/remove.txt
->>zombieguard.remove echo media/omit.txt
->shell.txt echo shell
-"""
+        script.write_text("echo escaped > shell.txt")
+        invoke(a, "shell", script, ok=False)
+        invoke(a, "multiplayer", "127.0.0.1:16261", ok=False)
+        invoke(a, "multiplayer-ui", "127.0.0.1:16261", "4", "auto", ok=False)
+        assert not (profiles / a / "environment/steps/0001").exists()
+        print("PASS Windows CMD and multiplayer blocked", flush=True)
     else:
         recipe = f"""set -eu
 test ! -r '{secret}'
@@ -147,41 +157,41 @@ rm media/remove.txt
 echo media/omit.txt > zombieguard.remove
 printf 'shell' > shell.txt
 """
-    script.write_text(recipe)
-    plan = package / "Zombiefile.zg"
-    finish = package / ("finish.cmd" if os.name == "nt" else "finish.sh")
-    finish.write_text("if not exist shell.txt exit /b 1\n>done.txt echo done" if os.name == "nt"
-                      else "test -f shell.txt\nprintf done > done.txt")
-    digest = hashlib.sha256((work / "projectzomboid.jar").read_bytes()).hexdigest()
-    plan.write_text(f"FROM {digest}\nRUN {script.name}\nRUN {finish.name}\n")
-    invoke(a, "shell", plan)
-    step = profiles / a / "environment/steps/0001"
-    for name, value in [("shell.txt", b"shell"), ("done.txt", b"done"), ("media/settings.txt", b"private")]:
-        actual = (step / "files" / name).read_bytes()
-        assert actual.strip() == value, (name, actual[:80])
-    removed = [Path(name) for name in json.loads((step / "removed.json").read_bytes())]
-    assert removed == [Path("media/omit.txt"), Path("media/remove.txt")], removed
-    assert not (step / "files/zombieguard.remove").exists()
-    assert (work / "media/omit.txt").read_text() == "omit"
-    for invalid in ("../outside.txt", "projectzomboid.jar", "zombieguard.args", "missing.txt"):
-        script.write_text(f">zombieguard.remove echo {invalid}\n")
+        script.write_text(recipe)
+        plan = package / "Zombiefile.zg"
+        finish = package / ("finish.cmd" if os.name == "nt" else "finish.sh")
+        finish.write_text("if not exist shell.txt exit /b 1\n>done.txt echo done" if os.name == "nt"
+                          else "test -f shell.txt\nprintf done > done.txt")
+        digest = hashlib.sha256((work / "projectzomboid.jar").read_bytes()).hexdigest()
+        plan.write_text(f"FROM {digest}\nRUN {script.name}\nRUN {finish.name}\n")
+        invoke(a, "shell", plan)
+        step = profiles / a / "environment/steps/0001"
+        for name, value in [("shell.txt", b"shell"), ("done.txt", b"done"), ("media/settings.txt", b"private")]:
+            actual = (step / "files" / name).read_bytes()
+            assert actual.strip() == value, (name, actual[:80])
+        removed = [Path(name) for name in json.loads((step / "removed.json").read_bytes())]
+        assert removed == [Path("media/omit.txt"), Path("media/remove.txt")], removed
+        assert not (step / "files/zombieguard.remove").exists()
+        assert (work / "media/omit.txt").read_text() == "omit"
+        for invalid in ("../outside.txt", "projectzomboid.jar", "zombieguard.args", "missing.txt"):
+            script.write_text(f">zombieguard.remove echo {invalid}\n")
+            invoke(a, "shell", script, ok=False)
+        plan.write_text(f"FROM {'0' * 64}\nRUN {script.name}\n")
+        invoke(a, "shell", plan, ok=False)
+        plan.write_text("FROM game\nRUN ../not-a-script.sh\n")
+        invoke(a, "shell", plan, ok=False)
+        assert (work / "media/settings.txt").read_text() == "original"
+        assert (work / "media/remove.txt").is_file() and not (work / "shell.txt").exists()
+        assert secret.read_text() == "outside"
+        script.write_text("@echo off\necho ready" if os.name == "nt" else "pwd")
+        invoke(a, "shell", script)
+        script.write_text("echo fail > shell.txt\n" + ("exit /b 7" if os.name == "nt" else "exit 7"))
         invoke(a, "shell", script, ok=False)
-    plan.write_text(f"FROM {'0' * 64}\nRUN {script.name}\n")
-    invoke(a, "shell", plan, ok=False)
-    plan.write_text("FROM game\nRUN ../not-a-script.sh\n")
-    invoke(a, "shell", plan, ok=False)
-    assert (work / "media/settings.txt").read_text() == "original"
-    assert (work / "media/remove.txt").is_file() and not (work / "shell.txt").exists()
-    assert secret.read_text() == "outside"
-    script.write_text("@echo off\necho ready" if os.name == "nt" else "pwd")
-    invoke(a, "shell", script)
-    script.write_text("echo fail > shell.txt\n" + ("exit /b 7" if os.name == "nt" else "exit 7"))
-    invoke(a, "shell", script, ok=False)
-    python = package / "install.py"
-    python.write_text("print('unexpected execution')")
-    invoke(a, "shell", python, ok=False)
-    plan.write_text("FROM game\nRUN install.py\n")
-    invoke(a, "shell", plan, ok=False)
+        python = package / "install.py"
+        python.write_text("print('unexpected execution')")
+        invoke(a, "shell", python, ok=False)
+        plan.write_text("FROM game\nRUN install.py\n")
+        invoke(a, "shell", plan, ok=False)
     invoke(a, "add-agent", guard, ok=False)
     invoke(a, "--agent", "0" * 64, "play-ui", "4", "auto", ok=False)
     script.write_text("echo -javaagent:extra.jar > zombieguard.args")
@@ -194,7 +204,7 @@ printf 'shell' > shell.txt
     invoke(a, "remove-step", "../", ok=False)
     invoke(both, "remove-step", "2")
     (work / "media/settings.txt").write_text("new source")
-    print("PASS native shell, independent installation, rollback and removal", flush=True)
+    print("PASS installer policy, independent installation, rollback and removal", flush=True)
 
     def play(key, expected, state, engine):
         with subprocess.Popen([base / exe.name, "--profile", key, "play-ui", "4", "auto"],
@@ -209,7 +219,29 @@ printf 'shell' > shell.txt
 
         assert (data / "mod_storage/engine.txt").read_text() == engine
 
-    play(a, "Aoriginal", "new", "CameraShell")
+    # An options-only installation must not rebuild the game tree on launch.
+    plain = "8" * 32
+    (profiles / plain).mkdir()
+    invoke(plain, "install-mods")
+    script.write_text("echo -Dzg.mod.reuse=true >> zombieguard.args")
+    invoke(plain, "install-script", script)
+    frozen = profiles / plain / "instance/game/projectzomboid.jar"
+    identity = frozen.stat().st_ino
+    for state in ("new", "restored"):
+        play(plain, "", state, "")
+        assert frozen.stat().st_ino == identity
+        assert not (frozen.parent / "zombieguard.args").exists()
+        assert (profiles / plain / "profile/mod_storage/reuse.txt").read_text() == "instance"
+    if os.name != "nt":
+        invoke(plain, "reset-environment")
+        script.write_text("echo modified > media/settings.txt")
+        invoke(plain, "shell", script)
+        assert (frozen.parent / "media/settings.txt").read_text() == "new source"
+        assert (work / "media/settings.txt").read_text() == "new source"
+    print("PASS read-only game reuse, independent settings and shell copy")
+
+    camera_engine = "Camera" if os.name == "nt" else "CameraShell"
+    play(a, "Aoriginal", "new", camera_engine)
     for i, parts in enumerate([["settings"], ["saves"], ["settings", "saves"]], 4):
         target = str(i) * 32
         dest = profiles / target
@@ -228,7 +260,8 @@ printf 'shell' > shell.txt
     (profiles / clone).mkdir()
     invoke(clone, "install-mods")
     invoke(clone, "copy-profile", a, "environment")
-    invoke(a, "remove-step", "1")
+    if os.name != "nt":
+        invoke(a, "remove-step", "1")
     assert (profiles / a / "environment/steps/0000").is_dir()
     assert not (profiles / a / "environment/steps/0001").exists()
     (home / ".zombieguard/active-profile").write_text(a)
@@ -241,7 +274,7 @@ printf 'shell' > shell.txt
     invoke(target, "delete-profile")
     assert not dest.exists()
     play(b, "B", "new", "Speed")
-    play(clone, "", "new", "CameraShell")
+    play(clone, "", "new", camera_engine)
     invoke(a, "clear-mods")
     play(both, "AoriginalB", "new", "CameraSpeed")
     play(a, "", "restored", "")
@@ -285,8 +318,14 @@ def check_session(base, exe, env, work, java):
     if not rejected.returncode or profile.exists() or b"mod scan rejected" not in rejected.stderr:
         raise SystemExit("Rejected archive reached game startup")
     bad.unlink()
+    cached = home / ".zombieguard/instance/game/projectzomboid.jar"
     for expected in ("new", "restored"):
         subprocess.run([exe, "run", guard, mod], env=env, check=True, timeout=120)
+        if os.name == "nt":
+            if expected == "new":
+                identity = cached.stat().st_ino
+            else:
+                assert cached.stat().st_ino == identity, "unchanged game cache rebuilt"
         if (profile / "Saves/Sandbox/내 월드/check.txt").read_bytes() != expected.encode():
             raise SystemExit("Unexpected save after launcher exit")
     print("PASS two launcher sessions, saved settings and Korean world path (no game)")
@@ -306,10 +345,16 @@ def check(base, session=False):
         arch = "aarch64" if platform.machine() == "arm64" else "x86_64"
         java = root / f"PlugIns/jre-{arch}/Contents/Home/bin/java"
     else:
+        if system == "Linux":
+            root /= "projectzomboid"
         work = root
-        natives = root / {"Linux": "linux64", "Windows": "win64"}[system]
+        natives = root if system == "Windows" else root / "natives"
         java = root / "jre64/bin" / ("java" + suffix)
     natives.mkdir(parents=True)
+    if system == "Windows":
+        (root / "ZGFixture.dll").write_bytes(b"fixture")
+    elif system == "Linux":
+        (natives / "ZGFixture.so").write_bytes(b"fixture")
     (work / "media").mkdir()
     (work / "projectzomboid.jar").touch()
     (steam / "appmanifest_108600.acf").write_bytes(b'"buildid" "12345"\n')
