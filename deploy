@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Mac에서 ZombieGuard를 검사하고 기존 창작마당 항목과 앱을 함께 배포합니다."""
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import release
+from package_launcher import PackageError, arch_name, developer_id, read_version, read_workshop_id
+
+CONFIG = Path.home() / ".config/zombieguard/deploy.json"
+OUTPUT = ROOT / "build/launcher"
+BUILD = ["bash", "scripts/build-launcher.sh"]
+
+
+def run(*cmd):
+    subprocess.run(cmd, cwd=ROOT, check=True)
+
+
+def configure(check):
+    config = json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
+    steam = Path(os.environ.get("STEAMAPPS", config.get("steamapps", Path.home() / "Library/Application Support/Steam/steamapps")))
+    game = steam / "common/ProjectZomboid/Project Zomboid.app/Contents"
+    jar = game / "Java/projectzomboid.jar"
+    if not jar.is_file():
+        raise ValueError(f"게임을 찾을 수 없습니다. STEAMAPPS에 steamapps 폴더를 지정하세요. {jar}")
+    jdk = os.environ.get("JAVA_HOME") or config.get("jdk")
+    if not jdk:
+        jdk = subprocess.check_output(["/usr/libexec/java_home", "-F", "-v", "25"], text=True).strip()
+    if not re.match(r"javac 25\b", subprocess.check_output([Path(jdk) / "bin/javac", "-version"], text=True)):
+        raise ValueError("JAVA_HOME에 JDK 25 경로를 지정하세요.")
+    os.environ.update(JAVA_HOME=jdk, SZB_GAME_DIR=str(game), PZ_CLASSPATH=str(jar),
+                      PATH=f"{jdk}/bin:{os.environ['PATH']}")
+    if check:
+        return steam, []
+    program = Path(os.environ.get("STEAMCMD", config.get("steamcmd", Path.home() / ".local/share/naturaldrive42/steamcmd/steamcmd.sh")))
+    if not program.is_file() or not os.access(program, os.X_OK):
+        raise ValueError("STEAMCMD에 실행 가능한 SteamCMD 경로를 지정하세요.")
+    account = os.environ.get("STEAM_USER") or config.get("account") or input("Steam 로그인 이름 (비밀번호 제외) > ").strip()
+    if not re.fullmatch(r"[a-zA-Z0-9_]+", account):
+        raise ValueError("Steam 로그인 이름을 확인하세요.")
+    CONFIG.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with CONFIG.open("w") as file:
+        CONFIG.chmod(0o600)
+        json.dump(dict(jdk=jdk, steamapps=str(steam), steamcmd=str(program), account=account), file)
+    return steam, ["--steamcmd", str(program), "--account", account]
+
+
+def release_version():
+    version = read_version(ROOT)
+    existing = release.lookup("v" + version).strip()
+    if not existing:
+        return version, None
+    record = json.loads(existing)
+    if record["draft"]:
+        return version, record
+    version = input(f"v{version}은 이미 공개됐습니다. 새 버전 번호를 입력하세요 (취소는 Enter) > ").strip()
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?", version):
+        raise ValueError("새 버전 번호를 확인하세요.")
+    if release.lookup("v" + version).strip():
+        raise ValueError("이미 사용 중인 버전입니다.")
+    (ROOT / "java/VERSION").write_text(version + "\n", encoding="ascii")
+    return version, None
+
+
+def ship(steam, item, version, login, draft):
+    subscription = steam / "workshop/content/108600" / item
+    if draft:
+        archives = [OUTPUT / a["name"] for a in draft["assets"] if a["name"].endswith(".zip")]
+        if not archives or any(p.parent != OUTPUT or not p.is_file() for p in archives):
+            raise ValueError("GitHub 초안과 일치하는 기존 ZIP이 필요합니다. build/launcher를 확인하세요.")
+        action = ["--resume"]
+    else:
+        run(*BUILD)
+        native = OUTPUT / f"ZombieGuard-{version}-macos-{arch_name(platform.machine())}.zip"
+        archives = sorted(p for p in OUTPUT.glob(f"ZombieGuard-{version}-*.zip") if not p.name.endswith("-local.zip"))
+        if native not in archives:
+            raise ValueError("이번 버전의 Mac 배포 ZIP이 없습니다.")
+        action = ["--publish", *login]
+    print(f"Steam {item} · {release.REPO} · v{version}", *(p.name for p in archives), sep="\n")
+    question = "Steam 재업로드 없이 초안을 검증하고 공개할까요?" if draft else "창작마당을 업데이트하고 앱을 공개할까요?"
+    if input(question + " [y/N] ").strip().lower() != "y":
+        raise SystemExit("게시하지 않았습니다.")
+    run(sys.executable, "scripts/release.py", "--update", item, "--subscription", subscription, *action, *archives)
+
+
+def main(check):
+    run("bash", "scripts/verify-security-tests.sh")
+    if check:
+        configure(True)
+        run(*BUILD, "--test")
+        return
+    if not sys.stdin.isatty() or os.environ.get("CI"):
+        raise ValueError("실제 배포는 로컬 터미널에서 실행하세요.")
+    item = str(read_workshop_id(ROOT))
+    version, draft = release_version()
+    steam, login = configure(False)
+    subscription = steam / "workshop/content/108600" / item
+    if not subscription.is_dir():
+        run("open", f"https://steamcommunity.com/sharedfiles/filedetails/?id={item}")
+        input("이 항목을 구독하고 Steam 다운로드가 끝나면 Enter를 누르세요. ")
+        if not subscription.is_dir():
+            raise ValueError(f"구독 폴더를 확인하세요. {subscription}")
+    if not draft:
+        developer_id()
+        auth = subprocess.run(["xcrun", "notarytool", "history", "--keychain-profile", "ZombieGuard"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        if auth.returncode:
+            if "No Keychain password item found" not in auth.stderr:
+                raise ValueError(auth.stderr.strip())
+            run("xcrun", "notarytool", "store-credentials", "ZombieGuard")
+        run(*BUILD, "--test")
+    ship(steam, item, version, login, draft)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="로컬 빌드와 게임 테스트만 실행합니다.")
+    try:
+        main(parser.parse_args().check)
+    except (OSError, ValueError, PackageError, subprocess.CalledProcessError, EOFError, KeyboardInterrupt) as error:
+        sys.exit(f"배포 중단 · {error}")

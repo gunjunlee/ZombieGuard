@@ -1,0 +1,1 @@
+cp ../sentinel copied.txt

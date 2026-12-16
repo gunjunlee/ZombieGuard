@@ -18,6 +18,8 @@ use std::{
 
 #[path = "szb-launch/catalog.rs"]
 mod catalog;
+#[path = "szb-launch/environment.rs"]
+mod environment;
 #[path = "szb-launch/installed.rs"]
 mod installed;
 
@@ -196,7 +198,13 @@ fn parse_args(args: &[String]) -> Result<(&str, &[String], bool)> {
             ) && plain_inputs() => {}
         "ready" | "discover" | "probe" | "clear-mods" if inputs.is_empty() => {}
         "install-mods" if plain_inputs() => {}
-        "copy-mods" if inputs.len() == 1 && plain_inputs() => {}
+        "reset-environment" if inputs.is_empty() => {}
+        "copy-profile"
+            if inputs.len() >= 2
+                && inputs[1..]
+                    .iter()
+                    .all(|s| matches!(s.as_str(), "environment" | "settings" | "saves")) => {}
+        "install-script" | "copy-mods" if inputs.len() == 1 && plain_inputs() => {}
         "run" | "smoke" if !inputs.is_empty() && plain_inputs() => {}
         "test" if inputs.len() == 2 && plain_inputs() => {}
         "play" | "play-smoke" if plain_inputs() => {}
@@ -225,6 +233,9 @@ fn launch(args: &[String]) -> Result<u8> {
             matches!(
                 mode,
                 "install-mods"
+                    | "install-script"
+                    | "copy-profile"
+                    | "reset-environment"
                     | "copy-mods"
                     | "clear-mods"
                     | "backup"
@@ -241,6 +252,19 @@ fn launch(args: &[String]) -> Result<u8> {
     }
     if mode == "steam" {
         return launcher(true);
+    }
+    if matches!(
+        mode,
+        "install-script" | "copy-profile" | "reset-environment"
+    ) {
+        ensure!(key.is_some(), "choose a profile first");
+        let profile = Profile::open_for(key, false)?;
+        match mode {
+            "copy-profile" => environment::copy_profile(&profile, inputs)?,
+            "install-script" => environment::install(&profile, Path::new(&inputs[0]))?,
+            _ => environment::reset(&profile)?,
+        }
+        return Ok(0);
     }
     if matches!(mode, "install-mods" | "copy-mods" | "clear-mods") {
         ensure!(
@@ -317,7 +341,7 @@ fn launch(args: &[String]) -> Result<u8> {
     let mut request = if mode == "probe" {
         sandbox::request(&probe, opts, None)?
     } else {
-        let game = game_for_java(&staging)?;
+        let mut game = game_for_java(&staging)?;
         let multiplayer = matches!(mode, "multiplayer" | "multiplayer-ui");
         let packaged =
             multiplayer || matches!(mode, "play" | "play-ui" | "play-smoke" | "render-test");
@@ -375,7 +399,7 @@ fn launch(args: &[String]) -> Result<u8> {
             "PatchedSuite"
         } else {
             let mut mod_inputs = if packaged { inputs } else { &inputs[1..] };
-            let installed_paths;
+            let mut installed_paths;
             if key.is_some() {
                 ensure!(
                     mod_inputs.is_empty(),
@@ -383,6 +407,13 @@ fn launch(args: &[String]) -> Result<u8> {
                 );
                 let store = Profile::open_for(key, multiplayer)?;
                 installed_paths = installed::paths(&store)?;
+                environment::activate(
+                    &store,
+                    &mut game,
+                    &staging,
+                    &mut argv,
+                    &mut installed_paths,
+                )?;
                 mod_inputs = &installed_paths;
                 profile = Some(store);
             }

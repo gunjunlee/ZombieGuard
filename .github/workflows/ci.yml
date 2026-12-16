@@ -136,7 +136,7 @@ jobs:
           distribution: ${{ runner.os == 'Windows' && 'zulu' || 'temurin' }}
           java-version: "25"
           architecture: ${{ runner.arch == 'ARM64' && 'aarch64' || 'x64' }}
-      - name: Run JVM, JNI and JIT under the verified sandbox
+      - name: Run JVM, JNI, JIT and 13 profile installer fixtures under the verified sandbox
         shell: bash
         env:
           SZB_TEST_MXC: "1"

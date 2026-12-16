@@ -8,6 +8,17 @@ import java.nio.file.StandardOpenOption;
 public final class MainScreenState {
     public static void main(String[] args) throws Exception {
         Path cache = Path.of(System.getProperty("user.home"), "Zomboid");
+        try {
+            verify(cache);
+        } catch (Exception | AssertionError failure) {
+            try (var out = new java.io.PrintWriter(Files.newBufferedWriter(cache.resolve("mod_storage/failure.txt")))) {
+                failure.printStackTrace(out);
+            }
+            throw failure;
+        }
+    }
+
+    private static void verify(Path cache) throws Exception {
         Path save = cache.resolve("Saves/Sandbox/내 월드/check.txt");
         Path options = cache.resolve("options.ini");
         Path choice = cache.resolve("mods/default.txt");
@@ -25,6 +36,31 @@ public final class MainScreenState {
                 installed += id.equals("SampleA") ? "A" + Files.readString(mod.resolve("fixture.txt")) : "B";
         }
         Files.writeString(cache.resolve("mod_storage/fixture.txt"), installed);
+        String engine = "";
+        for (String name : new String[]{"Camera", "Speed", "Plain"}) {
+            String key = name.toLowerCase(java.util.Locale.ROOT);
+            Path path = Path.of(name.equals("Camera") ? "media" : ".", key + ".txt");
+            if (!name.equals("Plain")) {
+                String option = System.getProperty("zg.mod." + key);
+                String expected = name.equals("Camera") ? "enabled" : "fast";
+                if (!java.util.Objects.equals(option, Files.exists(path) ? expected : null))
+                    throw new AssertionError("unexpected launch option");
+            }
+            if (Files.exists(path)) {
+                if (!Files.readString(path).strip().equalsIgnoreCase(name)) throw new AssertionError(name);
+                engine += name;
+            }
+        }
+        if (!engine.isEmpty()) {
+            Path lua = Path.of("media/lua/shared/fixture.lua");
+            for (Path part = lua; part != null; part = part.getParent())
+                if (Files.isSymbolicLink(part)) throw new AssertionError("linked Lua path " + part);
+            if (!Files.readString(lua).equals("-- fixture")) throw new AssertionError("missing Lua asset");
+        }
+        if (engine.contains("Camera") != Files.isRegularFile(cache.resolve("mods/ToyCamera/42/mod.info"))
+                || engine.contains("Camera") != Files.readString(choice).contains("mod = ToyCamera,"))
+            throw new AssertionError("script mod mismatch");
+        Files.writeString(cache.resolve("mod_storage/engine.txt"), engine);
         if (Files.notExists(save)) {
             Files.createDirectories(save.getParent());
             Files.writeString(save, "new", StandardOpenOption.CREATE_NEW);

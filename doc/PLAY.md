@@ -28,12 +28,26 @@
 
 ## 프로필별로 모드 설치하기
 
-1. 홈 화면에서 **실행** 위의 프로필 이름을 누르세요. **새 이름**을 입력하고 **새로 만들기**를 누르면 빈 프로필로 전환됩니다. 기존 세이브와 설정은 **기본**에 그대로 남습니다.
+1. 홈 화면에서 **실행** 위의 프로필 이름을 누르세요. **새로 만들기**를 누르고 이름을 입력한 뒤 **가져오지 않음**으로 만들면 빈 프로필로 전환됩니다. 기존 세이브와 설정은 **기본**에 그대로 남습니다.
 2. 런처의 **모드**에서 필요한 모드와 의존성을 모두 선택하고 **적용**을 누르세요. **+ 폴더 추가**로 `mod.info`가 있는 로컬 모드도 설치할 수 있습니다. 선택한 사본만 게임에 전달합니다. 새 프로필에서 구독 목록 전체를 자동으로 불러오지 않습니다.
-3. 조합을 시험하려면 프로필 목록에서 원본을 고른 뒤 새 이름을 쓰고 **선택한 프로필 복제**를 누르세요. 설치한 모드와 게임 버전, 메모리 한도만 복사합니다. 기본 프로필을 복제할 때는 런처에서 직접 선택한 모드만 복사합니다. 세이브와 게임 설정은 새로 시작하며 서명 없는 모드 허용과 Steam 바로 실행은 꺼집니다.
+3. **가져올 프로필**에서 원본을 선택하면 설치된 모드, 게임 버전과 메모리, 설치 셸 환경, 게임과 모드 설정, 세이브를 선택할 수 있습니다. 기본 프로필에서는 런처에 고정한 모드만 복사합니다. 세이브는 직접 체크해야 복사되며 이후 따로 저장됩니다. 서명 없는 모드 허용, 실행 승인과 Steam 바로 실행은 복사하지 않습니다.
 4. 기존 프로필로 돌아갈 때는 목록에서 **프로필 전환**을 누르세요. Steam에서도 마지막으로 선택한 프로필을 사용합니다. 게임이 실행 중이면 종료 후 전환하세요.
 
-프로필마다 모드 파일을 복사하므로 추가 저장 공간이 필요합니다. 원본 변경이나 구독 해제는 사본에 반영되지 않습니다. 업데이트할 때는 해당 모드를 선택 해제해 **적용**한 뒤 다시 설치하세요. **모두 제거**는 현재 프로필의 설치 목록만 비웁니다. 설치 시 검사가 실패하면 이전 목록이 유지됩니다. 일반 모드 폴더를 지원하며 외부 설치 스크립트나 게임 실행 파일을 바꾸는 엔진은 따로 실행하지 않습니다.
+프로필마다 모드 파일을 복사하므로 추가 저장 공간이 필요합니다. 원본 변경이나 구독 해제는 사본에 반영되지 않습니다. 업데이트할 때는 해당 모드를 선택 해제해 **적용**한 뒤 다시 설치하세요. **모두 제거**는 현재 프로필의 설치 목록만 비웁니다. 설치 시 검사가 실패하면 이전 목록이 유지됩니다. 스크립트로 설치한 항목은 **셸 초기화**로 따로 지웁니다.
+
+### 설치 셸
+
+새로 만든 프로필에서 **모드 → 설치 셸**을 열고 모드 전용 폴더 안의 `.sh`, `.command`, `.bat`, `.cmd`를 고르세요. 상위 폴더 전체가 임시 작업 공간으로 복사되므로 다운로드 폴더에 파일을 바로 두지 마세요. 다른 설치를 추가하면 이 프로필 안에서만 합쳐집니다. 설치 환경을 가져오면 원본의 게임 버전도 함께 선택됩니다. 게임 JAR가 바뀌면 원래 버전으로 돌아가거나 셸을 초기화하고 다시 설치하세요.
+
+지원하는 명령은 폴더 생성, 패키지 파일 복사, 한 줄 쓰기입니다. 일반 셸의 조건문, 다운로드, 외부 프로그램, 임의 JVM 인자, 게임 파일 교체는 지원하지 않습니다. 지원하지 않는 명령에서 설치가 취소됩니다. PZO와 Viewpoint 원본 설치기는 호환성을 확인하지 않았습니다.
+
+```sh
+mkdir -p mods/ToyCamera/42
+cp "$MOD_DIR/mod.info" "$GAME_DIR/mods/ToyCamera/42/mod.info"
+echo -Dzg.mod.camera=enabled >> zombieguard.args
+```
+
+`mods` 아래의 모드는 일반 모드와 함께 검사합니다. 실행 옵션은 `-Dzg.mod.`로 시작하는 속성만 허용됩니다. [테스트용 설치 폴더](../tests/toys/Camera)를 예제로 참고하세요.
 
 ## 기본 프로필에서 모드 선택하기
 
@@ -111,9 +125,11 @@ Continue only if you trust the source and have checked the ZIP's SHA-256. Open a
 
 ### Separate profiles
 
-Click the profile name above **Play**, enter a new name and choose **Create**. In the launcher, open **Mods**, select all required mods and dependencies and click **Apply**. Use **Add folder** for local mods containing `mod.info`. Only these installed copies are available to the game. Each copy uses disk space and stays fixed across Workshop updates. To update a mod, uncheck it, apply, then install it again. A failed scan leaves the last installation intact. External installer scripts and engine replacements are outside this workflow.
+Click the profile name above **Play**, choose **Create** and enter a new name. In the launcher, open **Mods**, select all required mods and dependencies and click **Apply**. Use **Add folder** for local mods containing `mod.info`. Only these installed copies are available to the game. Each copy uses disk space and stays fixed across Workshop updates. To update a mod, uncheck it, apply, then install it again. A failed scan leaves the last installation intact.
 
-Select a profile, enter a different name and choose **Clone selected** to copy its installed mods, game version and memory limit. Cloning Default copies only the launcher's pinned mods. Saves and game settings start fresh. Unsigned mods and Steam auto-start are off for clones. **Switch profile** changes the active profile for both the app and Steam. Quit the game first.
+Use **Copy from** and check the installed mods, game version and memory, installer environment, game and mod settings or saves you want. Default supplies only launcher-pinned mods. Saves are opt-in and independent. Unsigned mod permission, execution approvals and Steam auto-start stay off. **Switch profile** changes the active profile for both the app and Steam. Quit the game first.
+
+In a named profile, use **Mods → Install script** on a dedicated mod folder. The whole folder is staged. The restricted interpreter reads `.sh`, `.command`, `.bat` and `.cmd` files. It supports mkdir, cp/copy from the package, and echo with redirection. Use [Camera](../tests/toys/Camera) or [Speed](../tests/toys/Speed) as examples. Only `-Dzg.mod.` properties can be set through `zombieguard.args`. Unsupported commands, external processes, downloads and replacement of base game files are blocked. Original PZO and Viewpoint installers are unverified. Use **Reset scripts** to remove all script additions separately. If the game JAR changes, switch back or reset and reinstall.
 
 ### Default profile
 

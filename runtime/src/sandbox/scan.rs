@@ -11,8 +11,12 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[path = "installer.rs"]
+mod installer;
+
 #[derive(Serialize, Deserialize)]
 enum Job {
+    Install(String),
     Batch(PathBuf),
     Report(Vec<PathBuf>),
 }
@@ -69,11 +73,29 @@ pub fn request(
 }
 
 fn run(job: &Job, limit: u64) -> Result<Vec<u8>> {
+    run_in(&super::Workspace::new()?, job, limit)
+}
+
+pub fn install(workspace: &super::Workspace, script: String) -> Result<()> {
+    let reply = run_in(workspace, &Job::Install(script), 128)?;
+    ensure!(
+        reply == b"ok",
+        "installer rejected: {}",
+        String::from_utf8_lossy(&reply)
+    );
+    Ok(())
+}
+
+fn run_in(workspace: &super::Workspace, job: &Job, limit: u64) -> Result<Vec<u8>> {
     let inputs = match job {
+        Job::Install(_) => &[][..],
         Job::Batch(dir) => std::slice::from_ref(dir),
         Job::Report(paths) => paths.as_slice(),
     };
-    ensure!(!inputs.is_empty(), "usage: szb-scan PATH...");
+    ensure!(
+        matches!(job, Job::Install(_)) || !inputs.is_empty(),
+        "usage: szb-scan PATH..."
+    );
     let exe = std::env::current_exe()?;
     let sibling =
         |name: &str| exe.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
@@ -86,7 +108,6 @@ fn run(job: &Job, limit: u64) -> Result<Vec<u8>> {
         "szb-scan"
     };
     let scanner = require_regular_file(&sibling(worker), "mod scanner")?;
-    let workspace = super::Workspace::new()?;
     let opts = &workspace.opts;
     // Never grant the game a path into this job or put mod names in a shell command.
     std::fs::write(
@@ -145,6 +166,13 @@ pub fn worker() -> Result<()> {
     let policy = ScanPolicy::default();
     let out = std::io::stdout().lock();
     match job {
+        Job::Install(script) => {
+            let mut out = out;
+            match installer::run(&root.join("readonly/package"), &home.join("game"), &script) {
+                Ok(()) => out.write_all(b"ok")?,
+                Err(line) => write!(out, "line {line}")?,
+            }
+        }
         Job::Report(paths) => serde_json::to_writer(out, &scan_paths(&paths, &policy, None)?)?,
         Job::Batch(dir) => {
             let paths = std::fs::read_dir(dir)?

@@ -5,6 +5,7 @@
 /renovate.json @gunjunlee
 /maintenance-state.json @gunjunlee
 /authors.json @gunjunlee
+/deploy @gunjunlee
 /scripts/ @gunjunlee
 /tests/ @gunjunlee
 /runtime/ @gunjunlee

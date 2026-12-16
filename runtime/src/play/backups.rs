@@ -74,17 +74,21 @@ pub(super) fn copy_tree(
     Ok(hex::encode(hash.finalize()))
 }
 
-impl Profile {
-    pub(super) fn replace_profile(&self, fresh: &Path) -> Result<()> {
-        #[cfg(unix)]
-        renameat_with(CWD, &self.root, CWD, fresh, RenameFlags::EXCHANGE)?;
-        #[cfg(windows)]
-        super::staged_swap(&self.root, fresh)?;
-        Ok(())
-    }
+pub(super) fn replace_directory(live: &Path, fresh: &Path) -> Result<()> {
+    #[cfg(unix)]
+    renameat_with(CWD, live, CWD, fresh, RenameFlags::EXCHANGE)?;
+    #[cfg(windows)]
+    super::staged_swap(live, fresh)?;
+    Ok(())
+}
 
+impl Profile {
     fn backups(&self) -> Result<std::path::PathBuf> {
         directory(&self.root.with_file_name("backups"))
+    }
+
+    pub(super) fn replace_profile(&self, fresh: &Path) -> Result<()> {
+        replace_directory(&self.root, fresh)
     }
 
     pub fn backup(&self) -> Result<String> {

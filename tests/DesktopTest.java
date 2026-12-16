@@ -56,6 +56,27 @@ public final class DesktopTest {
         Files.writeString(other.base().resolve("name.txt"), other.name());
         Files.writeString(other.base().resolve("installed.txt"), "mods-0123456789abcdef\n");
         app.profiles.doClick();
+        var dialogCheck = new CompletableFuture<Boolean>();
+        SwingUtilities.invokeLater(() -> {
+            for (Window window : app.frame.getOwnedWindows()) {
+                if (!(window instanceof JDialog d) || !d.isShowing()) continue;
+                try {
+                    var source = find(d, JComboBox.class, c -> c.getItemCount() == 3);
+                    var saves = find(d, JCheckBox.class, c -> c.getText().startsWith("Solo and multiplayer"));
+                    var settings = find(d, JCheckBox.class, c -> c.getText().equals("Game and mod settings"));
+                    if (saves.isEnabled() || settings.isEnabled()) throw new AssertionError("empty profile");
+                    source.setSelectedIndex(2);
+                    if (saves.isSelected() || !settings.isSelected()) throw new AssertionError("copy defaults");
+                    saves.doClick();
+                    if (!saves.isSelected()) throw new AssertionError("save copy");
+                    source.setSelectedIndex(0);
+                    dialogCheck.complete(!saves.isSelected() && !settings.isSelected());
+                } catch (Throwable e) { dialogCheck.completeExceptionally(e); }
+                finally { d.dispose(); }
+            }
+        });
+        find(app.frame, JButton.class, b -> "Create".equals(b.getText())).doClick();
+        if (!dialogCheck.getNow(false)) throw new AssertionError("profile choices");
         var choices = find(app.frame, JList.class, l -> l.getModel().getSize() == 2);
         choices.setSelectedIndex(1);
         find(app.frame, JButton.class, b -> "Switch profile".equals(b.getText())).doClick();

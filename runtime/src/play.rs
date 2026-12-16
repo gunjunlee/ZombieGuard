@@ -69,7 +69,7 @@ fn check_links(file: &File) -> Result<()> {
 // tree until the replacement is in place. The caller holds play.lock.
 #[cfg(any(windows, test))]
 fn staged_swap(live: &Path, fresh: &Path) -> Result<()> {
-    let old = live.with_file_name("profile.previous");
+    let old = live.with_extension("previous");
     fs::rename(live, &old)?;
     if let Err(error) = fs::rename(fresh, live) {
         fs::rename(&old, live).context("profile rollback pending")?;
@@ -82,7 +82,7 @@ fn staged_swap(live: &Path, fresh: &Path) -> Result<()> {
 
 #[cfg(any(windows, test))]
 fn recover_swap(live: &Path) -> Result<()> {
-    let old = live.with_file_name("profile.previous");
+    let old = live.with_extension("previous");
     match fs::symlink_metadata(&old) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
         result => result?,
@@ -169,7 +169,12 @@ impl Profile {
             None => base.join("profile"),
         };
         #[cfg(windows)]
-        recover_swap(&root)?;
+        {
+            recover_swap(&root)?;
+            if id.is_some() {
+                recover_swap(&root.with_file_name("environment"))?;
+            }
+        }
         let root = directory(&root)?;
         let worlds = if multiplayer {
             directory(&root.join("multiplayer"))?
@@ -187,6 +192,69 @@ impl Profile {
             _lock: lock,
             writable,
         })
+    }
+
+    pub fn copy_data(&self, source: &Path, settings: bool, saves: bool) -> Result<()> {
+        ensure!(
+            source != self.base()
+                && self.base() != self.storage
+                && !self.base().join("name.txt").try_exists()?,
+            "target must be new"
+        );
+        let src = source.join("profile");
+        if !src.try_exists()? || !(settings || saves) {
+            return Ok(());
+        }
+        require_real_dir(&src, "source profile")?;
+        let stage = tempfile::tempdir_in(self.base())?;
+        let fresh = stage.path().join("profile");
+        fs::create_dir(&fresh)?;
+        let copy = |root: &Path, dest: &Path, dir: &str| -> Result<()> {
+            let path = root.join(dir);
+            if path.try_exists()? {
+                backups::copy_tree(&path, &dest.join(dir), |_| Ok(true), &mut |_| {})?;
+            }
+            Ok(())
+        };
+        if settings {
+            for dir in SHARED {
+                copy(&src, &fresh, dir)?;
+            }
+        }
+        if saves {
+            copy(&src, &fresh, "Saves")?;
+            let mp = src.join("multiplayer");
+            if mp.try_exists()? {
+                require_real_dir(&mp, "multiplayer")?;
+                let dest = fresh.join("multiplayer");
+                fs::create_dir(&dest)?;
+                copy(&mp, &dest, "Saves")?;
+                if let Some(bytes) = read_ini(&mp.join("latestSave.ini"))? {
+                    fs::write(dest.join("latestSave.ini"), bytes)?;
+                }
+            }
+        }
+        for name in SETTINGS {
+            if (if *name == "latestSave.ini" {
+                saves
+            } else {
+                settings
+            }) && let Some(bytes) = read_ini(&src.join(name))?
+            {
+                fs::write(fresh.join(name), bytes)?;
+            }
+        }
+        self.replace_profile(&fresh)
+    }
+
+    pub fn publish_environment(&self, fresh: &Path) -> Result<()> {
+        let live = self.base().join("environment");
+        if !live.try_exists()? {
+            fs::rename(fresh, live)?;
+            return Ok(());
+        }
+        require_real_dir(&live, "environment")?;
+        backups::replace_directory(&live, fresh)
     }
 
     fn settings_dir(&self, name: &str) -> &Path {

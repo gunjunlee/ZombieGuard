@@ -1,0 +1,1 @@
+echo invalid > projectzomboid.jar

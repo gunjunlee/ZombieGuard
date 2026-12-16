@@ -95,20 +95,61 @@ def check_profiles(base, exe, env, guard, home):
         "local": True, "agent_sha256": hashlib.sha256(guard.read_bytes()).hexdigest()
     }))
 
-    def play(key, expected, state):
+    # PZ resolves Lua files to their real paths before looking them up relative to cwd.
+    work = Path(env["SZB_GAME_DIR"])
+    if platform.system() == "Darwin":
+        work /= "Java"
+    lua = work / "media/lua/shared"
+    lua.mkdir(parents=True)
+    (lua / "fixture.lua").write_text("-- fixture")
+    toys = ROOT / "tests/toys"
+    camera = toys / "Camera/install.command"
+    speed = toys / "Speed/install.bat"
+    invoke(a, "install-script", camera)
+    invoke(b, "install-script", speed)
+    invoke(both, "copy-profile", a, "environment")
+    invoke(both, "install-script", speed)
+    invoke(both, "install-script", toys / "Plain/install.sh")
+    scripts = sorted(toys.glob("*/install.*"))
+    assert len(scripts) == 13
+    for script in scripts:
+        if script.parent.name not in {"Camera", "Speed", "Plain"}:
+            invoke(a, "install-script", script, ok=False)
+    print("PASS toy installers and rejection cases", flush=True)
+
+    def play(key, expected, state, engine):
         with subprocess.Popen([base / exe.name, "--profile", key, "play-ui", "4", "auto"],
                               stdin=subprocess.PIPE, env=env) as app:
-            if app.wait(timeout=120):
-                raise AssertionError("named UI profile did not start")
+            if code := app.wait(timeout=120):
+                error = profiles / key / "profile/mod_storage/failure.txt"
+                detail = error.read_text(encoding="utf-8")[:1500] if error.is_file() else "no fixture report"
+                raise AssertionError((engine, code, detail))
         data = profiles / key / "profile"
         assert (data / "Saves/Sandbox/내 월드/check.txt").read_text() == state
         assert (data / "mod_storage/fixture.txt").read_text() == expected
 
-    play(a, "Aoriginal", "new")
-    play(b, "B", "new")
+        assert (data / "mod_storage/engine.txt").read_text() == engine
+
+    play(a, "Aoriginal", "new", "Camera")
+    for i, parts in enumerate([["settings"], ["saves"], ["settings", "saves"]], 4):
+        target = str(i) * 32
+        dest = profiles / target
+        dest.mkdir()
+        invoke(target, "copy-profile", a, *parts)
+        data = dest / "profile"
+        assert (data / "options.ini").exists() == ("settings" in parts)
+        assert (data / "mod_storage/engine.txt").exists() == ("settings" in parts)
+        world = data / "Saves/Sandbox/내 월드/check.txt"
+        assert world.exists() == ("saves" in parts)
+        if world.exists():
+            world.write_text("independent")
+        (dest / "name.txt").write_text("published")
+        invoke(target, "copy-profile", a, *parts, ok=False)
+    invoke(a, "reset-environment")
+    play(b, "B", "new", "Speed")
     invoke(a, "clear-mods")
-    play(both, "AoriginalB", "new")
-    play(a, "", "restored")
+    play(both, "AoriginalB", "new", "CameraSpeedPlain")
+    play(a, "", "restored", "")
     assert (home / ".zombieguard/profile/Saves/Sandbox/내 월드/check.txt").read_text() == "restored"
     print("PASS isolated profile installs, clone, failed install rollback, independent saves and settings")
 

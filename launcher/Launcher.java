@@ -500,16 +500,61 @@ public final class Launcher {
         }
     }
 
-    void createProfile(String name, Profile source) {
+    void createProfile(List<Profile> items) {
+        var name = field("", 18);
+        name.getAccessibleContext().setAccessibleName(tr("새 프로필 이름","New profile name"));
+        var source = new JComboBox<String>();
+        source.addItem(tr("가져오지 않음", "Start empty"));
+        for (var item : items) source.addItem(item.name);
+        source.getAccessibleContext().setAccessibleName(tr("가져올 프로필", "Copy from"));
+        var mods = toggle(tr("설치된 모드", "Installed mods"), false);
+        var launch = toggle(tr("게임 버전과 메모리", "Game version and memory"), false);
+        var environment = toggle(tr("설치 스크립트로 추가한 파일과 옵션", "Installer files and options"), false);
+        var settings = toggle(tr("게임과 모드 설정", "Game and mod settings"), false);
+        var saves = toggle(tr("싱글 및 멀티 세이브", "Solo and multiplayer saves"), false);
+        Runnable update = () -> {
+            int index = source.getSelectedIndex();
+            for (var box : List.of(mods, launch, settings, saves)) {
+                box.setEnabled(index > 0);
+                box.setSelected(index > 0 && box != saves);
+            }
+            boolean available = index > 1 && Files.isDirectory(items.get(index-1).base().resolve("environment"), NOFOLLOW_LINKS);
+            environment.setEnabled(available);
+            environment.setSelected(available);
+        };
+        update.run();
+        source.addActionListener(e -> update.run());
+        environment.addActionListener(e -> { if (environment.isSelected()) launch.setSelected(true); });
+        launch.addActionListener(e -> { if (!launch.isSelected()) environment.setSelected(false); });
+        if (!ask(tr("새 프로필","New profile"), tr("만들기","Create"), tr("취소","Cancel"),
+                row(label(tr("이름","Name"),15,PRINT), name),
+                row(label(tr("가져올 프로필","Copy from"),15,PRINT), source),
+                mods, launch, environment, settings, saves,
+                label(tr("복사한 세이브는 원본과 따로 저장됩니다. 실행 승인은 복사하지 않습니다.",
+                        "Saves are independent. Execution approvals stay behind."),14,MUTE))) return;
+        Profile origin = source.getSelectedIndex() == 0 ? null : items.get(source.getSelectedIndex()-1);
+        var parts = new ArrayList<String>();
+        if (settings.isSelected()) parts.add("settings");
+        if (saves.isSelected()) parts.add("saves");
+        if (environment.isSelected()) parts.add("environment");
+        createProfile(name.getText(), origin, mods.isSelected(), launch.isSelected(), parts);
+    }
+
+    void createProfile(String name, Profile source, boolean mods, boolean launch, List<String> parts) {
         try {
             Options from = source == null ? new Options("", DEFAULT_GB, List.of(), false, false) : source.options();
             Profile next = Profile.create(name);
-            boolean ok = source != null && source.named()
+            boolean ok = mods && source.named()
                     ? runTask(frame, next, List.of("copy-mods", source.id))
-                    : install(next, from.selected);
+                    : install(next, mods ? from.selected : List.of());
             if (!ok) return;
-            // A clone starts without saves, unsigned-code permission or Steam auto-start.
-            new Options(from.version, from.memory, List.of(), false, false).write(next.config());
+            new Options(launch ? from.version : "", launch ? from.memory : DEFAULT_GB,
+                    List.of(), false, false).write(next.config());
+            if (!parts.isEmpty()) {
+                var args = new ArrayList<>(List.of("copy-profile", source.named() ? source.id : "default"));
+                args.addAll(parts);
+                if (!runTask(frame, next, args)) return;
+            }
             Files.writeString(next.base().resolve("name.txt"), next.name, StandardOpenOption.CREATE_NEW);
             switchProfile(next);
         } catch (IllegalArgumentException e) {
@@ -545,18 +590,9 @@ public final class Launcher {
         body.add(label(tr("프로필별로 모드, 실행 설정과 세이브를 따로 보관합니다.",
                 "Each profile has its own mods, launch settings and saves."),15,PRINT), BorderLayout.NORTH);
         body.add(scroll(list));
-        var name = field("", 14);
-        name.getAccessibleContext().setAccessibleName(tr("새 프로필 이름","New profile name"));
-        var create = button(tr("새로 만들기", "Create"), () -> createProfile(name.getText(), null));
-        var clone = button(tr("선택한 프로필 복제", "Clone selected"), () -> createProfile(name.getText(), list.getSelectedValue()));
-        var bottom = Box.createVerticalBox();
-        bottom.add(row(label(tr("새 이름","New name"),14,PRINT), name, create, clone));
-        bottom.add(Box.createVerticalStrut(10));
-        bottom.add(row(label(tr("복제 시 모드와 게임 버전, 메모리 설정만 복사됩니다. 세이브는 비어 있습니다.",
-                "Clones copy installed mods, game version and memory. Saves start empty."),13,MUTE), Box.createHorizontalGlue()));
-        body.add(bottom, BorderLayout.SOUTH);
+        var create = button(tr("새로 만들기", "Create"), () -> createProfile(items));
         var select = primary(tr("프로필 전환", "Switch profile"), () -> switchProfile(list.getSelectedValue()));
-        page(tr("프로필", "Profiles"), null, body, actions(select));
+        page(tr("프로필", "Profiles"), row(create), body, actions(select));
         list.ensureIndexIsVisible(list.getSelectedIndex());
     }
 
@@ -1123,6 +1159,9 @@ public final class Launcher {
         var busy = dataDialog(owner, "ZombieGuard");
         busy.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
         var title = label(switch (args.getFirst()) {
+            case "copy-profile" -> tr("프로필 복사 중", "Copying profile");
+            case "install-script" -> tr("격리된 설치 환경에서 검사 중", "Checking sandboxed installation");
+            case "reset-environment" -> tr("설치 환경 초기화 중", "Resetting installation");
             case "install-mods", "copy-mods" -> tr("모드 복사 및 검사 중", "Copying and scanning mods");
             case "import" -> args.get(1).equals("settings") ? tr("설정 가져오는 중", "Importing settings") : tr("월드 가져오는 중", "Importing worlds");
             case "restore" -> tr("복원 중", "Restoring");
@@ -1152,6 +1191,11 @@ public final class Launcher {
             try {
                 var task = new ProcessBuilder(target.command(executable));
                 task.command().addAll(args);
+                if (args.getFirst().equals("install-script") || args.contains("environment")) {
+                    String version = target.options().version;
+                    if (!version.isEmpty()) task.environment().put("SZB_GAME_DIR",
+                            versionRoot(common.resolve("ProjectZomboid-" + version)).toString());
+                }
                 var child = task.redirectErrorStream(true).start();
                 StringBuilder output = new StringBuilder();
                 try (var in = child.inputReader(StandardCharsets.UTF_8)) {
@@ -1175,9 +1219,19 @@ public final class Launcher {
                         case "import" -> args.size() == 2 ? tr("설정을 가져왔습니다.", "Settings imported.")
                                 : tr("가져왔습니다. 게임의 불러오기에서 월드를 선택하세요.",
                                      "Imported. Choose your world from Load in the game.");
+                        case "install-script" -> tr("이 프로필에만 설치했습니다.", "Installed for this profile.");
+                        case "reset-environment" -> tr("설치 환경을 초기화했습니다.", "Installation reset.");
+                        case "copy-profile" -> "";
                         case "restore" -> tr("복원했습니다. 직전 상태는 최신 백업에 있습니다.", "Restored. The newest backup holds your previous data.");
                         default -> tr("월드와 설정을 백업했습니다.", "Worlds and settings backed up.");
                     };
+                else if (reason.contains("profile game version changed")) result = failure(reason, false);
+                else if (args.getFirst().equals("install-script") && !reason.contains("profile in use")) {
+                    var match = java.util.regex.Pattern.compile("installer rejected: line ([0-9]+)").matcher(reason);
+                    result = match.find() ? tr(match.group(1)+"행을 처리하지 못해 설치를 취소했습니다.",
+                            "Installation cancelled at line "+match.group(1)+".")
+                            : tr("설치 파일이나 옵션을 확인하세요. 기존 설치는 유지됩니다.", "Check installer files and options. Previous installation preserved.");
+                }
                 else if (reason.contains("profile in use")) result = tr("게임을 먼저 종료하세요.", "Quit the game first.");
                 else if (reason.contains("no local settings")) result = tr("기존 설정을 찾을 수 없습니다.", "No existing settings found.");
                 else if (reason.contains("unexpected world file")) result = tr("지원하지 않는 파일이 있어 가져오지 않았습니다.", "This world contains unsupported files. Nothing was imported.");
@@ -1194,7 +1248,7 @@ public final class Launcher {
             boolean ok = success;
             SwingUtilities.invokeLater(() -> {
                 completed[0] = ok;
-                if (installing && ok) { busy.dispose(); return; }
+                if ((installing || args.getFirst().equals("copy-profile")) && ok) { busy.dispose(); return; }
                 bar.setIndeterminate(false);
                 bar.setVisible(ok);
                 if (ok) bar.setValue(100);
@@ -1246,6 +1300,25 @@ public final class Launcher {
     static String source(Path path, Path workshop) {
         return path.startsWith(workshop) && path.getNameCount() == workshop.getNameCount()+3
                 ? "#" + displayName(path.getParent().getParent()) : tr("내 폴더", "Local folder");
+    }
+
+    void installer() {
+        var chooser = new JFileChooser();
+        chooser.setAcceptAllFileFilterUsed(false);
+        chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter(
+                "Installer (.sh, .command, .bat, .cmd)", "sh", "command", "bat", "cmd"));
+        if (chooser.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+        Path file = chooser.getSelectedFile().toPath();
+        var selected = field(file.toString(), 32);
+        selected.setEditable(false);
+        selected.setCaretPosition(selected.getText().length());
+        if (ask(tr("설치 셸 · ", "Install script · ") + profile.name, tr("설치", "Install"), tr("취소","Cancel"),
+                label(tr("아래 폴더 전체를 복사합니다. 모드 전용 폴더인지 확인하세요.",
+                        "The entire folder will be copied. Choose a dedicated mod folder."),15,PRINT),
+                selected,
+                label(tr("mkdir, cp/copy, echo만 지원하며 외부 프로그램은 실행하지 않습니다.",
+                        "Supports mkdir, cp/copy and echo. External programs are blocked."),14,MUTE))
+                && runTask(frame, profile, List.of("install-script", file.toString()))) chooseMods();
     }
 
     void chooseMods() {
@@ -1339,7 +1412,18 @@ public final class Launcher {
             if (!profile.named()) save(options.withMods(List.copyOf(list.checked)));
             else if (install(profile, list.checked)) switchProfile(profile);
         });
-        page(tr("모드","Mods"), row(add, clear), body, actions(apply,count));
+        var tools = row(add, clear);
+        if (profile.named()) {
+            tools.add(link(tr("설치 셸", "Install script"), this::installer));
+            if (Files.isDirectory(profile.base().resolve("environment"), NOFOLLOW_LINKS))
+                tools.add(link(tr("셸 초기화", "Reset scripts"), () -> {
+                    if (confirm(tr("설치 환경 초기화", "Reset script installation"),
+                            tr("이 프로필에서 스크립트로 추가한 파일과 옵션을 모두 지울까요?", "Remove all script files and options from this profile?"),
+                            tr("일반 모드와 세이브는 유지됩니다.", "Regular mods and saves will stay."),
+                            tr("초기화", "Reset")) && runTask(frame, profile, List.of("reset-environment"))) chooseMods();
+                }));
+        }
+        page(tr("모드","Mods"), tools, body, actions(apply,count));
         body.registerKeyboardAction(e -> { search.requestFocusInWindow(); search.selectAll(); },
                 KeyStroke.getKeyStroke(KeyEvent.VK_F, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()),
                 JComponent.WHEN_IN_FOCUSED_WINDOW);
@@ -1446,6 +1530,9 @@ public final class Launcher {
             return tr("게임 설정을 저장하지 못했습니다. 저장 공간을 확인하세요.", "Couldn't save settings. Check your available disk space.");
         if (reason.contains("play profile"))
             return tr("ZombieGuard 저장 폴더를 열 수 없습니다.", "Can't open the ZombieGuard save folder.");
+        if (reason.contains("profile game version changed"))
+            return tr("원래 게임 버전을 선택하거나 모드에서 셸 초기화 후 다시 설치하세요.",
+                    "Select the original game version or reset scripts in Mods and reinstall.");
         if (reason.contains("game version"))
             return tr("고급 옵션에서 설치된 게임 버전을 다시 선택하세요.", "Choose an installed version in Advanced.");
         if (reason.contains("Workshop") || reason.contains("agent JAR"))
