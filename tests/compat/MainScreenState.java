@@ -40,6 +40,9 @@ public final class MainScreenState {
                 engine += name;
             }
         }
+        if (!engine.isEmpty() && !Path.of("media/lua/shared/fixture.lua").toRealPath()
+                .startsWith(Path.of(".").toRealPath()))
+            throw new AssertionError("Lua real path outside game directory");
         if (engine.contains("Camera") != Files.isRegularFile(cache.resolve("mods/ToyCamera/42/mod.info"))
                 || engine.contains("Camera") != Files.readString(choice).contains("mod = ToyCamera,"))
             throw new AssertionError("script mod mismatch");

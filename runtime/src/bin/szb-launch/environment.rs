@@ -188,15 +188,18 @@ pub(super) fn install(profile: &Profile, path: &Path) -> Result<()> {
 }
 
 // Link untouched asset directories only after the worker exits and its output is scanned.
-fn assets(src: &Path, dest: &Path) -> Result<()> {
+fn assets(src: &Path, dest: &Path, lua: bool) -> Result<()> {
     for entry in fs::read_dir(src)? {
         let entry = entry?;
         let path = entry.path();
         let out = dest.join(entry.file_name());
         if entry.file_type()?.is_dir() {
             let dir = require_real_dir(&path, "game assets")?;
-            if out.try_exists()? {
-                assets(&dir, &out)?;
+            // B42 canonicalizes Lua paths, then looks them up relative to the working directory.
+            let copy = lua || path.ends_with("media/lua");
+            if copy || path.ends_with("media") || out.try_exists()? {
+                fs::create_dir_all(&out)?;
+                assets(&dir, &out, copy)?;
             } else {
                 #[cfg(unix)]
                 std::os::unix::fs::symlink(dir, out)?;
@@ -231,7 +234,7 @@ pub(super) fn activate(
             paths.sort();
             mods.extend(paths);
         }
-        assets(&game.working_dir, &dest)?;
+        assets(&game.working_dir, &dest, false)?;
         game.working_dir = dest;
     }
     Ok(())

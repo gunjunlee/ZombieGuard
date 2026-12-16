@@ -95,6 +95,13 @@ def check_profiles(base, exe, env, guard, home):
         "local": True, "agent_sha256": hashlib.sha256(guard.read_bytes()).hexdigest()
     }))
 
+    # PZ resolves Lua files to their real paths before looking them up relative to cwd.
+    work = Path(env["SZB_GAME_DIR"])
+    if platform.system() == "Darwin":
+        work /= "Java"
+    lua = work / "media/lua/shared"
+    lua.mkdir(parents=True)
+    (lua / "fixture.lua").write_text("-- fixture")
     toys = ROOT / "tests/toys"
     camera = toys / "Camera/install.command"
     speed = toys / "Speed/install.bat"
