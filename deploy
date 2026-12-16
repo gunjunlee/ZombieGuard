@@ -12,7 +12,7 @@ import sys
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import release
-from package_launcher import PackageError, arch_name, developer_id, read_version, read_workshop_id
+from package_launcher import CROSS_TARGETS, PackageError, arch_name, developer_id, read_version, read_workshop_id
 
 CONFIG = Path.home() / ".config/zombieguard/deploy.json"
 OUTPUT = ROOT / "build/launcher"
@@ -77,11 +77,15 @@ def ship(steam, item, version, login, draft):
             raise ValueError("GitHub 초안과 일치하는 기존 ZIP이 필요합니다. build/launcher를 확인하세요.")
         action = ["--resume"]
     else:
-        run(*BUILD)
+        run(*BUILD, "--all")
         native = OUTPUT / f"ZombieGuard-{version}-macos-{arch_name(platform.machine())}.zip"
-        archives = sorted(p for p in OUTPUT.glob(f"ZombieGuard-{version}-*.zip") if not p.name.endswith("-local.zip"))
-        if native not in archives:
-            raise ValueError("이번 버전의 Mac 배포 ZIP이 없습니다.")
+        archives = [native] + [
+            OUTPUT / f"ZombieGuard-{version}-{system}-{arch_name(target.split('-')[0])}.zip"
+            for system, targets in CROSS_TARGETS.items() for target in targets
+        ]
+        for archive in archives:
+            if not archive.is_file():
+                raise ValueError(f"배포 ZIP이 없습니다. {archive.name}")
         action = ["--publish", *login]
     print(f"Steam {item} · {release.REPO} · v{version}", *(p.name for p in archives), sep="\n")
     question = "Steam 재업로드 없이 초안을 검증하고 공개할까요?" if draft else "창작마당을 업데이트하고 앱을 공개할까요?"
@@ -90,8 +94,14 @@ def ship(steam, item, version, login, draft):
     run(sys.executable, "scripts/release.py", "--update", item, "--subscription", subscription, *action, *archives)
 
 
-def main(check):
+def main(check, local=False):
     run("bash", "scripts/verify-security-tests.sh")
+    if local:
+        configure(True)
+        run("java/gradlew", "-p", "java", "--no-daemon", "shadowJar")
+        run(sys.executable, "scripts/prepare_workshop.py")
+        run(*BUILD, "--local", "--all")
+        return
     if check:
         configure(True)
         run(*BUILD, "--test")
@@ -121,8 +131,11 @@ def main(check):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="로컬 빌드와 게임 테스트만 실행합니다.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--local", action="store_true", help="게시 없이 Mac, Windows, Linux 테스트 ZIP을 만듭니다.")
+    mode.add_argument("--check", action="store_true", help="로컬 빌드와 게임 테스트만 실행합니다.")
     try:
-        main(parser.parse_args().check)
+        args = parser.parse_args()
+        main(args.check, args.local)
     except (OSError, ValueError, PackageError, subprocess.CalledProcessError, EOFError, KeyboardInterrupt) as error:
         sys.exit(f"배포 중단 · {error}")

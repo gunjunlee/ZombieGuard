@@ -304,7 +304,13 @@ fn launch(args: &[String]) -> Result<u8> {
         })
     });
     if matches!(mode, "backup" | "restore" | "import") {
-        let profile = Profile::open_for(key, false)?;
+        let profile = if (mode == "import" && inputs == ["settings"])
+            || (mode == "restore" && inputs[0].ends_with("-settings"))
+        {
+            Profile::open_settings(key)?
+        } else {
+            Profile::open_for(key, false)?
+        };
         let id = match mode {
             "restore" => profile.restore(&inputs[0])?,
             "import" => profile.import_with_progress(
@@ -363,10 +369,10 @@ fn launch(args: &[String]) -> Result<u8> {
             multiplayer || matches!(mode, "play" | "play-ui" | "play-smoke" | "render-test");
         let smoke = matches!(mode, "smoke" | "play-smoke");
         let run_mode = multiplayer || matches!(mode, "run" | "play" | "play-ui");
-        let (agent, expected_hash) = if packaged {
+        let (agent, config) = if packaged {
             let exe = std::env::current_exe()?;
             let (agent, config) = resolve_agent(&game.root, &package_file(&exe, "workshop.json"))?;
-            (agent, Some(config.agent_sha256().to_owned()))
+            (agent, Some(config))
         } else {
             (
                 require_regular_file(Path::new(&inputs[0]), "agent JAR")?,
@@ -374,7 +380,16 @@ fn launch(args: &[String]) -> Result<u8> {
             )
         };
         let home = opts.root.join("allowed");
-        let jar = install_agent(&staging, &agent, expected_hash.as_deref())?;
+        let jar = install_agent(
+            &staging,
+            &agent,
+            config.as_ref().map(PackageConfig::agent_sha256),
+        )
+        .context(if matches!(config, Some(PackageConfig::Local { .. })) {
+            "local agent JAR verification failed"
+        } else {
+            "agent JAR verification failed"
+        })?;
         let mut access = vec![game.root.clone()];
         let (heap, display, inputs) = if stop.is_some() {
             let (heap, display) = launch_settings(&inputs[0], &inputs[1])?;

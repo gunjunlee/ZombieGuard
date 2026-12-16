@@ -1,5 +1,11 @@
 # Verification and remaining work
 
+## Settings-only restore and test packages · 2026-12-16
+
+macOS 26.5.2 (25F84), ARM64 M4 Pro, Metal 4, PZ 42.23.0 (bda9fe80f6), Steam 27379912, bundled JVM 25.0.5.1, Temurin 25.0.5.1, Rust 1.95. Local tests passed 110 Python, 80 Rust and two explicit sandbox JVM cases. One ignored Rust UDP helper ran via its parent. The profile tests retained newer world data through settings undo and redo and rejected a corrupted settings snapshot. All 152 contract hashes passed. The extracted Mac build passed strict signature verification, isolation probe, ready, play-smoke, render-test and temporary world creation and continuation. Three selector sessions listed 136 entries, toggled a dependency on and off, and verified persistence. The test driver uses getFileWriter and triggered one High scanner finding per run.
+
+`./deploy --local` built five 3.0.0-beta3 test ZIPs. All checksums, bundled loader and UI JARs matched. The first GNU Windows link required libunwind.dll. Enabling static CRT removed the external dependency on both x86_64 and ARM64. Checked PE machine types, imports and MSVC Clippy for both architectures. Neither Windows build ran on Windows. The first Linux cross-build lacked OpenSSL. Vendored OpenSSL fixed it. Ubuntu 22.04 x86_64 under emulation and Debian 12 ARM64 containers passed settings import/restore with no Saves directory. Both passed UI verification and stopped at the missing game installation as expected. No Windows or Linux game, GPU, JVM, or sandbox launch was tested with these ZIPs. No Workshop, GitHub release, or notarization submission was made.
+
 ## Windows shell verification · 2026-12-16
 
 In Actions run 49730506802, Windows 11 ARM64 with Zulu 25.0.5+1.2 failed the synthetic game’s combined shell file assertion. No licensed game, bundled game JVM or GPU was used. The x64 build passed but did not run this isolation probe. Run 49732552190 reported one successful copy, then access denied at CMD deletion. The revised fixture tests profile exclusions via zombieguard.remove without expanding Windows permissions. Unix also tests direct shell deletion. The revised fixture passed on macOS arm64.

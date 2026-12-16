@@ -97,7 +97,7 @@ Windows에서는 `%USERPROFILE%\Zomboid`에서 읽습니다. 백업 경로의 `~
 2. 복사할 프로필을 고른 뒤 왼쪽 **세이브 가져오기**를 누르세요. 최근에 저장한 월드부터 표시됩니다. 여러 월드를 고르거나 **전체 선택**을 누르세요.
 3. **월드 가져오기**를 누르면 복사와 백업 진행률이 표시됩니다. **완료**가 뜨면 **확인 → 실행**을 누르고 게임의 **불러오기**에서 월드를 고르세요. 이전에 쓰던 모드가 필요할 수 있습니다.
 
-**게임 설정 가져오기**는 **세이브 가져오기**와 **고급 옵션**에 있습니다. 버튼을 누르면 현재 상태를 바로 백업하고 기존 좀보이드의 키 설정, 음량, 화면과 모드 옵션을 복사합니다. 월드가 선택돼 있어도 설정만 가져옵니다. 이전 상태로 돌아가려면 **고급 옵션 → 복원**을 누르세요.
+**게임 설정 가져오기**는 **세이브 가져오기**와 **고급 옵션**에 있습니다. 버튼을 누르면 교체할 설정만 백업하고 기존 좀보이드의 키 설정, 음량, 화면과 모드 옵션을 복사합니다. 월드가 선택돼 있어도 설정만 가져옵니다. 이전 상태로 돌아가려면 **고급 옵션 → 복원**을 누르세요.
 
 불러오기에서 지도가 없다고 나오면 해당 월드에 쓰인 지도와 필수 모드가 모두 다운로드됐는지 확인하고 게임을 다시 켜세요. 지도 모드를 뺀 채로 원본에 저장하지 마세요.
 
@@ -107,7 +107,7 @@ Windows에서는 `%USERPROFILE%\Zomboid`에서 읽습니다. 백업 경로의 `~
 
 새 모드를 시험하기 전에 게임을 끄고 **고급 옵션 → 지금 백업**을 누르세요. 선택한 프로필의 모든 월드와 게임 설정을 함께 복사합니다. 설치한 모드 파일은 포함하지 않습니다. Steam 세이브와 서버가 보관하는 월드는 포함하지 않습니다.
 
-**고급 옵션 → 복원**에서 날짜를 고르세요. 복원 직전 상태도 자동으로 백업하므로 잘못 골랐다면 가장 최근 백업으로 되돌릴 수 있습니다. 기본 백업은 `~/.zombieguard/backups`, 새 프로필 백업은 `~/.zombieguard/profiles/<ID>/backups`에 쌓입니다. 중요한 백업은 다른 장치에도 복사해 두세요.
+**고급 옵션 → 복원**에서 날짜와 범위를 확인하세요. **설정만**은 해당 설정 파일만 되돌리고 월드는 그대로 둡니다. **월드와 설정**은 전체 백업입니다. 복원 직전 상태도 자동으로 백업하므로 잘못 골랐다면 가장 최근 백업으로 되돌릴 수 있습니다. 기본 백업은 `~/.zombieguard/backups`, 새 프로필 백업은 `~/.zombieguard/profiles/<ID>/backups`에 쌓입니다. 중요한 백업은 다른 장치에도 복사해 두세요.
 
 ## 실행이 안 될 때
 
@@ -163,11 +163,11 @@ On Mac, press **⌘M** to minimize in fullscreen. Click Project Zomboid in the D
 
 To go straight to solo play, select **Advanced → Skip launcher in Steam → Apply**. Quit the game and open the ZombieGuard app directly to change this setting or import a save.
 
-**Import settings** in **Advanced** or **Import saves** immediately backs up your data and copies your existing controls, volume, display and mod options. Even if worlds are checked, this button only imports settings. Close the game first. You can undo the change with **Advanced → Restore**.
+**Import settings** in **Advanced** or **Import saves** backs up only the settings it replaces and copies your existing controls, volume, display and mod options. Even if worlds are checked, this button only imports settings. Close the game first. You can undo the change with **Advanced → Restore**.
 
 To bring in worlds, close both games and choose **Import saves** on the left. Worlds are listed newest first. Pick one or more single-player worlds or choose **Select all**. Click **Import worlds** to see copying and backup progress. When it says **Done**, choose **OK → Play**, then **Load** in the game. You may need the same mods. Originals stay untouched. Duplicate worlds get a number. Your current data is backed up automatically. Server data and mod files stay separate. If a map is missing, check that Steam finished downloading the map and its required mods, then restart the game. Avoid saving over a world with its maps removed.
 
-Close the game and choose **Advanced → Back up now** before trying new mods. **Restore** lets you pick a date. It restores the active profile’s worlds and game settings together and keeps a new backup of the previous state. Installed mods remain unchanged. Backups stay in `~/.zombieguard/backups` for Default or `~/.zombieguard/profiles/<ID>/backups` for named profiles. Copy important backups to a separate device.
+Close the game and choose **Advanced → Back up now** before trying new mods. **Restore** lists dates and scopes. **Settings only** leaves all worlds untouched. **Worlds and settings** restores both. Each restore first backs up the affected data. Installed mods remain unchanged. Backups stay in `~/.zombieguard/backups` for Default or `~/.zombieguard/profiles/<ID>/backups` for named profiles. Copy important backups to a separate device.
 
 **Multiplayer** is experimental. Enter a compatible non-Steam server's IPv4 address in the app, then choose it in the game's server list. The default port is `16261`. For `16262`, enter e.g. `192.168.1.10:16262`. Restart the game to switch servers. Match the server's version and mods. Mods can send data to the chosen server. Solo worlds are available through **Play** only. Hosting and Steam invites are unavailable.
 

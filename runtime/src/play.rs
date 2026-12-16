@@ -154,7 +154,21 @@ impl Profile {
         Self::named(&self.storage, id)
     }
 
+    pub fn open_settings(id: Option<&str>) -> Result<Self> {
+        let home = std::env::home_dir().context("user home unavailable")?;
+        Self::locked(&home, id, false, true)
+    }
+
     fn scoped(home: &Path, id: Option<&str>, multiplayer: bool) -> Result<Self> {
+        Self::locked(home, id, multiplayer, false)
+    }
+
+    fn locked(
+        home: &Path,
+        id: Option<&str>,
+        multiplayer: bool,
+        settings_only: bool,
+    ) -> Result<Self> {
         ensure!(home.is_absolute(), "invalid user home");
         let base = directory(&home.join(".zombieguard"))?;
         let path = base.join("play.lock");
@@ -181,9 +195,14 @@ impl Profile {
         } else {
             root.clone()
         };
-        let mut writable = vec![directory(&worlds.join("Saves"))?];
-        for name in SHARED {
-            writable.push(directory(&root.join(name))?);
+        let mut writable = Vec::new();
+        if settings_only {
+            directory(&root.join("Lua"))?;
+        } else {
+            writable.push(directory(&worlds.join("Saves"))?);
+            for name in SHARED {
+                writable.push(directory(&root.join(name))?);
+            }
         }
         Ok(Self {
             storage: base,

@@ -43,3 +43,7 @@ yara-x = "=1.25.0"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Cross builds have no host Linux OpenSSL installation. Use the locked source.
+openssl = { version = "0.10", optional = true, features = ["vendored"] }

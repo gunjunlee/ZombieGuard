@@ -839,8 +839,8 @@ public final class Launcher {
                 button(tr("지금 백업", "Back up now"), () -> saveData(frame,List.of("backup"))),
                 button(tr("복원", "Restore"), this::chooseBackup), Box.createHorizontalGlue()));
         panel.add(Box.createVerticalStrut(9));
-        panel.add(label(tr("설정을 가져오면 현재 상태를 백업하고 키 설정, 음량, 화면, 모드 옵션을 바꿉니다.",
-                "Import backs up your data, then replaces controls, volume, display and mod options."),13,MUTE));
+        panel.add(label(tr("바뀌는 설정만 백업합니다. 세이브는 복사하지 않습니다.",
+                "Only affected settings are backed up. Saves are not copied."),13,MUTE));
         for (var c : panel.getComponents()) {
             if (c instanceof JComponent child) {
                 child.setAlignmentX(0);
@@ -876,7 +876,9 @@ public final class Launcher {
 
     record Backup(String id) {
         public String toString() {
-            return new java.text.SimpleDateFormat("yyyy-MM-dd  HH:mm:ss").format(new Date(Long.parseLong(id) / 1000));
+            var scope = id.endsWith("-settings") ? tr("설정만", "Settings only") : tr("월드와 설정", "Worlds and settings");
+            return new java.text.SimpleDateFormat("yyyy-MM-dd  HH:mm:ss")
+                    .format(new Date(Long.parseLong(id.substring(0, 16)) / 1000)) + "  ·  " + scope;
         }
     }
 
@@ -885,7 +887,7 @@ public final class Launcher {
         if (!Files.isDirectory(folder, NOFOLLOW_LINKS)) throw new IOException("backup folder");
         try (var files = Files.list(folder)) {
             return files.filter(p -> Files.isDirectory(p, NOFOLLOW_LINKS))
-                    .map(p -> p.getFileName().toString()).filter(s -> s.matches("[0-9]{16}"))
+                    .map(p -> p.getFileName().toString()).filter(s -> s.matches("[0-9]{16}(-settings)?"))
                     .sorted(Comparator.reverseOrder()).map(Backup::new).toList();
         }
     }
@@ -903,8 +905,8 @@ public final class Launcher {
         }
         var list = new Setting(items.stream().map(Backup::toString).toList(),0);
         if (ask(tr("백업 복원", "Restore backup"), tr("복원","Restore"), tr("취소","Cancel"),
-                label(tr("이 시점의 모든 월드와 설정으로 돌아갈까요?", "Restore all worlds and settings from this time?"),15,PRINT),
-                list,label(tr("현재 상태도 새 백업으로 남겨 둡니다.", "Your current data will also be backed up."),14,MUTE)))
+                label(tr("선택한 백업에 표시된 항목만 복원합니다.", "Restore only the data listed in the selected backup."),15,PRINT),
+                list,label(tr("복원할 항목의 현재 상태도 백업합니다.", "The affected data will be backed up first."),14,MUTE)))
             saveData(frame, List.of("restore", items.get(list.index).id()));
     }
 
@@ -1161,8 +1163,8 @@ public final class Launcher {
         body.add(scroll(list));
         var details = group(new BorderLayout(0,7));
         details.add(row(importSettings(), label(tr("키 설정, 음량, 화면, 모드 옵션을 교체합니다.", "Replaces controls, volume, display and mod options."),13,MUTE), Box.createHorizontalGlue()));
-        details.add(label(tr("게임 종료 후 가져오세요. 원본은 유지되고 현재 데이터는 자동 백업됩니다.",
-                "Close the game first. Originals are kept and current data is backed up."),13,MUTE),BorderLayout.SOUTH);
+        details.add(label(tr("게임 종료 후 가져오세요. 설정 가져오기는 설정만 백업합니다.",
+                "Close the game first. Importing settings backs up settings only."),13,MUTE),BorderLayout.SOUTH);
         body.add(details, BorderLayout.SOUTH);
         page(tr("세이브 가져오기","Import saves"), all, body, actions(submit,count));
         list.requestFocusInWindow();
@@ -1175,6 +1177,7 @@ public final class Launcher {
             if (parts.length != 3 || !parts[2].matches("[0-9]{1,2}")) return null;
             String label = switch (parts[1]) {
                 case "profile" -> tr("기존 월드와 설정 복사 중", "Copying current worlds and settings");
+                case "settings-backup" -> tr("기존 설정 백업 중", "Backing up current settings");
                 case "settings" -> tr("설정 가져오는 중", "Importing settings");
                 case "worlds" -> tr("선택한 월드 복사 중", "Copying selected worlds");
                 case "backup" -> tr("가져오기 전 상태 백업 중", "Backing up your previous data");
@@ -1653,8 +1656,12 @@ public final class Launcher {
                     "Select the original game version or use Mods → Install shell → Reset game copy and reinstall.");
         if (reason.contains("game version"))
             return tr("고급 옵션에서 설치된 게임 버전을 다시 선택하세요.", "Choose an installed version in Advanced.");
+        if (reason.contains("local agent JAR") || reason.contains("workshop.json")
+                || (reason.contains("agent JAR") && "local".equals(System.getProperty("zombieguard.package"))))
+            return tr("앱 파일을 확인할 수 없습니다. 테스트용은 -local.zip 전체를 새 폴더에 다시 풀어 주세요. 창작마당 구독은 필요 없습니다.",
+                    "App verification failed. For local testing, extract the entire -local.zip into a new folder. No Workshop subscription is needed.");
         if (reason.contains("Workshop") || reason.contains("agent JAR"))
-            return tr("Steam 다운로드가 끝나면 앱을 다시 여세요. 고급 옵션의 앱 버전과 창작마당 설명 첫 줄을 비교하세요.", "After Steam finishes downloading, reopen the app. Compare the version in Advanced with the first line of the Workshop description.");
+            return tr("배포용 앱에는 같은 버전의 창작마당 구독이 필요합니다. 게시 전 테스트는 -local.zip을 사용하세요.", "Release builds require the matching Workshop subscription. For testing before publication, use the -local.zip build.");
         if (reason.contains("mod") || hasMods)
             return tr("모드 목록에서 누락된 모드를 빼거나 모드를 끄고 다시 실행하세요.", "Remove missing mods or clear the list and try again.");
         return tr("게임을 시작하지 못했습니다. 게임 설치와 앱 버전을 확인하세요.", "Could not start. Check your game installation and app version.");

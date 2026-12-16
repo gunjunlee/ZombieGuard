@@ -33,6 +33,8 @@ def license_files(root, crate):
             if not name:
                 raise ValueError(f"Review missing license for {crate['name']} {crate['version']}")
         files.append(root / "licenses" / (name + ".txt"))
+    if crate["name"] == "openssl-src":
+        files.append(folder / "openssl/LICENSE.txt")
     return files
 
 
@@ -57,11 +59,14 @@ def render(root, metadata):
     return ("\n".join(lines) + "\n").encode()
 
 
-def collect(root):
-    # build-launcher.sh packages a native build on each host.
-    host = subprocess.check_output(["rustc", "-vV"], text=True)
-    target = next(line[6:] for line in host.splitlines() if line.startswith("host: "))
+def collect(root, target=None):
+    if not target:
+        host = subprocess.check_output(["rustc", "-vV"], text=True)
+        target = next(line[6:] for line in host.splitlines() if line.startswith("host: "))
+        flags = []
+    else:
+        flags = ["--features", "openssl"] if "linux" in target else []
     data = subprocess.check_output(["cargo", "metadata", "--locked", "--offline",
-                                    "--format-version", "1", "--filter-platform", target],
+                                    "--format-version", "1", "--filter-platform", target, *flags],
                                    cwd=root / "runtime")
     return render(root, json.loads(data))

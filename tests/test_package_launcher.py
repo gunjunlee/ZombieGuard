@@ -186,6 +186,20 @@ class PackageLauncherTests(unittest.TestCase):
             })
             self.assertIn(f"{base}/launcher-ui.jar", zf.namelist())
 
+    def test_cross_packages_select_each_target_and_mode(self):
+        with mock.patch.dict(os.environ, {"CARGO_ENCODED_RUSTFLAGS": "flags", "SZB_UI_SHA256": "hash"}), \
+                mock.patch.object(pathlib.Path, "is_dir", return_value=True), \
+                mock.patch.object(pathlib.Path, "glob", return_value=[]), \
+                mock.patch.object(pkg.subprocess, "run") as run, mock.patch.object(pkg, "package") as pack:
+            list(pkg.cross_packages(True))
+            self.assertEqual(run.call_count, 2)
+            self.assertIn("+crt-static", run.call_args_list[0].kwargs["env"]["CARGO_ENCODED_RUSTFLAGS"])
+            self.assertEqual(run.call_args_list[1].args[0][1], "zigbuild")
+            self.assertEqual([c.kwargs["target"] for c in pack.call_args_list], [
+                "x86_64-pc-windows-gnullvm", "aarch64-pc-windows-gnullvm",
+                "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"])
+            self.assertTrue(all(c.kwargs["local"] for c in pack.call_args_list))
+
     def test_non_macos_root_folder_and_windows_exe(self):
         root = self.fixture(system="Windows", id_text=None)
         zip_path, _ = self.run_package(root, system="Windows", machine="AMD64", local=True)

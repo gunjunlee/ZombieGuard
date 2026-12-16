@@ -12,10 +12,37 @@
 - GitHub CLI 로그인, 유효한 Developer ID Application 인증서와 Xcode가 필요합니다. Apple 공증용 키체인 프로필이 없으면 `notarytool`이 등록 절차를 시작합니다. 프로필 이름은 `ZombieGuard`입니다. Steam 비밀번호와 Steam Guard 코드는 SteamCMD에만 입력하세요.
 - JDK 25와 게임 설치를 확인하고 로컬 게임 테스트를 마친 뒤 Mac 앱에 서명하고 공증합니다. 현재 버전이 이미 공개됐다면 새 버전 번호를 물어보고 `java/VERSION`을 갱신합니다.
 - 마지막에 표시되는 버전과 ZIP 목록을 확인하세요. **y를 입력하면 Steam 항목을 갱신하고 구독본 검증 후 앱을 공개합니다.** Steam 항목의 공개 범위는 유지됩니다. 기존 GitHub 초안이 있으면 같은 파일로 검증과 공개만 재개합니다. Steam 업로드가 실패했다면 Steam 상태를 먼저 확인하세요.
-- 다른 플랫폼도 함께 올리려면 같은 JAR와 버전으로 검증한 Windows·Linux ZIP과 `.zip.sha256` 파일을 미리 `build/launcher/`에 넣으세요. Mac에서 다른 OS용 바이너리를 빌드하지 않습니다. 창작마당의 한국어 설명은 아래 언어별 안내에 따라 등록합니다.
+- Mac 앱과 Windows·Linux의 x86_64 및 ARM64 ZIP을 같은 버전과 JAR로 빌드합니다. 한 대상이라도 실패하면 게시를 중단합니다. 기존 초안 재개 시에는 초안에 있는 파일만 사용합니다. 창작마당 한국어 설명은 아래 언어별 안내에 따라 등록합니다.
 - 기본 설치 위치가 다르면 `JAVA_HOME`, `STEAMAPPS`, `STEAMCMD`, `STEAM_USER`를 지정하세요. 경로와 계정명은 이 Mac의 `~/.config/zombieguard/deploy.json`에 저장합니다. 비밀번호는 저장하지 않습니다.
 
 아래는 단계별 수동 절차입니다. 기존 항목을 업데이트할 때는 2단계의 최초 생성 명령을 실행하지 마세요.
+
+## 게시 전 세 운영체제에서 테스트하기
+
+Mac에서 `./deploy --local`을 실행하세요. `build/launcher/`에 현재 Mac용 앱과 Windows·Linux용 x86_64 및 ARM64 앱을 각각 `-local.zip`과 SHA-256 파일로 만듭니다. Steam 업로드, 로그인, 공증, GitHub 게시를 하지 않습니다. ZIP 전체를 새 폴더에 풀어 실행합니다. 로더는 포함되고 창작마당 구독은 필요 없습니다. 정품 게임은 별도로 설치해야 합니다.
+
+교차 빌드는 대상 OS에서의 게임 실행을 보장하지 않습니다. 특히 ARM64용 게임과 JVM, 그래픽 드라이버 호환 여부는 해당 장비에서 확인하세요. Linux에는 Bubblewrap이 필요합니다. `./deploy --check`는 이 Mac용 테스트 ZIP과 실제 게임만 검사합니다. `./deploy`는 공개 배포 절차입니다.
+
+### 새 Mac의 교차 컴파일 도구 설치
+
+Rust 1.95, JDK 25, Xcode 명령줄 도구, Python 3.12, uv, GitHub CLI와 게임 설치가 필요합니다. 아래 명령은 처음 한 번만 실행합니다.
+
+```sh
+rustup target add x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
+tools="$HOME/.local/share/zombieguard/toolchains"
+mkdir -p "$tools"
+(
+  set -e
+  cd "$tools"
+  archive=llvm-mingw-20261215-ucrt-macos-universal.tar.xz
+  gh release download 20261215 -R mstorsjo/llvm-mingw -p "$archive"
+  echo "b4351e7d29b9b0a706802a29e9006b0c617e06608d8d781d521d463c783bf46c  $archive" | shasum -a 256 -c -
+  tar xf "$archive"
+  uv venv --python 3.12 zig
+  uv pip install --python zig/bin/python ziglang==0.14.1 cargo-zigbuild==0.25.0
+  ln -s ../lib/python3.12/site-packages/ziglang/zig zig/bin/zig
+)
+```
 
 ## 1. 테스트용 앱 만들기
 

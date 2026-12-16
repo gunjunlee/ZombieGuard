@@ -80,16 +80,18 @@ fn copy_world(from: &Path, fresh: &Path, copied: &mut dyn FnMut(u64)) -> Result<
     Ok(())
 }
 
+pub(super) const IMPORT_SETTINGS: &[&str] = &[
+    "options.ini",
+    "sounds.ini",
+    "screenresolution.ini",
+    "Lua/keysB42.ini",
+    "Lua/ModOptions.ini",
+    "Lua/screenresolution.ini",
+];
+
 fn settings_files(source: &Path) -> Result<Vec<(&'static str, Vec<u8>)>> {
     let mut files = Vec::new();
-    for name in [
-        "options.ini",
-        "sounds.ini",
-        "screenresolution.ini",
-        "Lua/keysB42.ini",
-        "Lua/ModOptions.ini",
-        "Lua/screenresolution.ini",
-    ] {
+    for &name in IMPORT_SETTINGS {
         let path = source.join(name);
         if name.starts_with("Lua/") {
             let lua = source.join("Lua");
@@ -158,6 +160,16 @@ impl Profile {
         } else {
             Vec::new()
         };
+        if worlds.is_empty() {
+            report("settings-backup", 0);
+            let next = files
+                .into_iter()
+                .map(|(name, data)| (name.to_owned(), Some(data)))
+                .collect();
+            let undo = self.apply_settings(next, || report("settings", 50))?;
+            report("finish", 99);
+            return Ok(undo);
+        }
         // The current profile goes into both the working copy and the undo backup.
         let mut total = 2 * u128::from(tree_bytes(&self.root, |_| Ok(true))?);
         for world in &worlds {
@@ -299,6 +311,40 @@ mod tests {
         assert!(!copy.exists());
         assert!(p.root.join("Saves/Sandbox/내 월드/players.db").exists());
         assert_eq!(fs::read(p.root.join("options.ini"))?, b"volume=1");
+        Ok(())
+    }
+
+    #[test]
+    fn settings_and_undo_never_visit_saves() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let p = Profile::locked(home.path(), None, false, true)?;
+        let src = home.path().join("Zomboid");
+        fs::create_dir_all(src.join("Lua"))?;
+        fs::write(src.join("options.ini"), "volume=5")?;
+        fs::write(src.join("Lua/keysB42.ini"), "Forward=key:17")?;
+        fs::write(p.root.join("options.ini"), "volume=1")?;
+        let saves = p.root.join("Saves");
+        assert!(!saves.exists());
+        fs::create_dir(&saves)?;
+        fs::write(saves.join("players.db"), "untouched")?;
+        fs::hard_link(saves.join("players.db"), saves.join("linked.db"))?;
+        let mut phases = Vec::new();
+        let undo = p.import_with_progress(true, &[], |phase, _| phases.push(phase.to_owned()))?;
+        assert_eq!(phases, ["settings-backup", "settings", "finish"]);
+        assert!(undo.ends_with("-settings"));
+        fs::write(saves.join("players.db"), "played")?;
+        fs::write(p.root.join("sounds.ini"), "new")?;
+        let redo = p.restore(&undo)?;
+        assert!(!p.root.join("Lua/keysB42.ini").exists());
+        assert_eq!(fs::read(p.root.join("options.ini"))?, b"volume=1");
+        p.restore(&redo)?;
+        assert_eq!(fs::read(p.root.join("options.ini"))?, b"volume=5");
+        assert_eq!(fs::read(p.root.join("sounds.ini"))?, b"new");
+        assert_eq!(fs::read(saves.join("linked.db"))?, b"played");
+        let saved = p.base().join("backups").join(&undo);
+        fs::write(saved.join("settings.json"), "{}")?;
+        assert!(p.restore(&undo).is_err());
+        assert_eq!(fs::read(p.root.join("options.ini"))?, b"volume=5");
         Ok(())
     }
 

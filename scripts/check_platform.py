@@ -40,7 +40,16 @@ def check_transfers(exe, home):
     invoke(a, "import", "worlds", "Sandbox/한글 월드")
     assert (data / "Saves/Sandbox/한글 월드/players.db").read_bytes() == b"data"
     assert not (data / "options.ini").exists()
-    invoke(a, "import", "settings")
+    settings = invoke(a, "import", "settings")
+    assert settings.endswith("-settings")
+    assert not (profiles / a / "backups" / settings / "profile").exists()
+    player = data / "Saves/Sandbox/한글 월드/players.db"
+    player.write_bytes(b"new progress")
+    redo = invoke(a, "restore", settings)
+    assert not (data / "options.ini").exists() and player.read_bytes() == b"new progress"
+    invoke(a, "restore", redo)
+    assert player.read_bytes() == b"new progress"
+    player.write_bytes(b"data")
     assert (data / "options.ini").read_bytes() == b"volume=8"
     invoke(b, "restore", before, ok=False)
     undo = invoke(a, "restore", before)

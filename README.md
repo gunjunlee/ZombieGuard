@@ -21,6 +21,8 @@ bash scripts/compat-check.sh
 
 The licensed check builds the agent, executes the Java suites and runs an isolated game initialization smoke test. A missing sandbox, failed probe or scan error blocks startup. See [the maintenance guide](AGENTS.md) for tests without game files.
 
+On a configured Mac, `./deploy --local` builds test ZIPs for this Mac, Windows and Linux without publishing. See [cross-build setup](doc/WORKSHOP.md). Extract the entire `-local.zip` for your OS and CPU. The bundled loader works before Workshop publication. A licensed game installation is required.
+
 For an unattended desktop run, close the game and run `bash scripts/build-launcher.sh --test` after the [one-time setup](doc/WORKSHOP.md). It tests the launcher, builds and extracts a local ZIP, checks game startup, saves a temporary world and continues it in a fresh process. CI uses synthetic inputs only.
 
 ### Local macOS checks

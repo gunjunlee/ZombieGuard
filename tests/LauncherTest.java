@@ -91,6 +91,9 @@ public final class LauncherTest {
         } finally { deleteTree(root); }
     }
     static void testProgress() {
+        check(Launcher.failure("local agent JAR verification failed", false).contains("-local.zip"), "local guidance");
+        check(Launcher.failure("Steam Workshop agent JAR", false).contains("-local.zip"), "pre-release guidance");
+        equal(Launcher.Progress.parse("ZG_PROGRESS settings-backup 0").percent(), 0, "settings backup");
         equal(Launcher.Progress.parse("ZG_PROGRESS worlds 43").percent(), 43, "world progress");
         equal(Launcher.Progress.parse("ZG_PROGRESS finish 99").percent(), 99, "pending commit");
         for (String line : List.of("1797400000000000", "ZG_PROGRESS worlds 100", "ZG_PROGRESS worlds -1",
@@ -103,11 +106,11 @@ public final class LauncherTest {
             var dir = root.resolve("backups");
             check(Launcher.backups(dir).isEmpty(), "no backups");
             Files.createDirectory(dir);
-            for (String name : List.of("1797300000000000", "1797400000000000", ".incomplete", "123"))
+            for (String name : List.of("1797300000000000", "1797400000000000", "1797350000000000-settings", ".incomplete", "123"))
                 Files.createDirectory(dir.resolve(name));
             Files.createFile(dir.resolve("1797900000000000"));
             equal(Launcher.backups(dir).stream().map(Launcher.Backup::id).toList(),
-                    List.of("1797400000000000", "1797300000000000"), "only dated folders, newest first");
+                    List.of("1797400000000000", "1797350000000000-settings", "1797300000000000"), "only dated folders, newest first");
         } finally { deleteTree(root); }
     }
     static void testSteam() throws Exception {

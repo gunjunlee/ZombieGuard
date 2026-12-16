@@ -26,6 +26,26 @@ class DeployTests(unittest.TestCase):
     def record(self, *args):
         self.calls.append(args)
 
+    def make_archives(self):
+        names = ["macos-arm64", "windows-x86_64", "windows-arm64", "linux-x86_64", "linux-arm64"]
+        for name in names:
+            (self.root / f"ZombieGuard-1.2.3-{name}.zip").touch()
+        return [f"ZombieGuard-1.2.3-{name}.zip" for name in names]
+
+    def test_local_all_never_publishes(self):
+        with patch.object(deploy, "configure", return_value=(self.steam, [])) as configure, \
+                patch.object(deploy.release, "lookup", side_effect=AssertionError):
+            deploy.main(False, local=True)
+        configure.assert_called_once_with(True)
+        self.assertEqual(self.calls[-1], (*deploy.BUILD, "--local", "--all"))
+        self.assertFalse(any("--publish" in c or "--update" in c for c in self.calls))
+
+    def test_missing_cross_package_blocks_publication(self):
+        with patch.object(deploy.platform, "machine", return_value="arm64"):
+            (self.root / "ZombieGuard-1.2.3-macos-arm64.zip").touch()
+            with self.assertRaisesRegex(ValueError, "windows"):
+                deploy.ship(self.steam, "123", "1.2.3", [], None)
+
     def test_check_builds_without_publishing(self):
         with patch.object(deploy, "configure", return_value=(self.steam, [])), \
                 patch.object(deploy.release, "lookup", side_effect=AssertionError):
@@ -45,14 +65,15 @@ class DeployTests(unittest.TestCase):
         self.assertNotIn("--publish", self.calls[0])
 
     def test_new_release_excludes_local_and_old_packages(self):
-        for name in ("macos-arm64", "macos-arm64-local", "windows-x86_64"):
-            (self.root / f"ZombieGuard-1.2.3-{name}.zip").touch()
+        wanted = self.make_archives()
+        (self.root / "ZombieGuard-1.2.3-macos-arm64-local.zip").touch()
+        (self.root / "ZombieGuard-1.2.3-macos-x86_64.zip").touch()
         (self.root / "ZombieGuard-1.2.2-linux-x86_64.zip").touch()
         with patch("builtins.input", return_value="y"), patch.object(deploy.platform, "machine", return_value="arm64"):
             deploy.ship(self.steam, "123", "1.2.3", [], None)
         self.assertIn("--publish", self.calls[-1])
         names = [Path(p).name for p in self.calls[-1] if str(p).endswith(".zip")]
-        self.assertEqual(names, ["ZombieGuard-1.2.3-macos-arm64.zip", "ZombieGuard-1.2.3-windows-x86_64.zip"])
+        self.assertEqual(names, wanted)
 
     def test_new_version_requires_unused_number(self):
         (self.root / "java").mkdir()
@@ -64,7 +85,7 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(version.read_text(), "1.2.4\n")
 
     def test_live_flow_registers_profile_before_build_and_uses_existing_id(self):
-        (self.root / "ZombieGuard-1.2.3-macos-arm64.zip").touch()
+        self.make_archives()
         missing = deploy.subprocess.CompletedProcess([], 1, stderr="No Keychain password item found")
         with patch.object(deploy.sys.stdin, "isatty", return_value=True), \
                 patch.dict(deploy.os.environ, {"CI": ""}), patch("builtins.input", return_value="y"), \
@@ -76,7 +97,7 @@ class DeployTests(unittest.TestCase):
             deploy.main(False)
         self.assertEqual(self.calls[1], ("xcrun", "notarytool", "store-credentials", "ZombieGuard"))
         self.assertEqual(self.calls[2], (*deploy.BUILD, "--test"))
-        self.assertEqual(self.calls[3], tuple(deploy.BUILD))
+        self.assertEqual(self.calls[3], (*deploy.BUILD, "--all"))
         self.assertEqual(self.calls[4][2:4], ("--update", "123"))
         self.assertIn("--publish", self.calls[4])
 
@@ -90,7 +111,7 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(self.calls[-1], ("open", "https://steamcommunity.com/sharedfiles/filedetails/?id=999"))
 
     def test_cancel_does_not_publish(self):
-        (self.root / "ZombieGuard-1.2.3-macos-arm64.zip").touch()
+        self.make_archives()
         with patch("builtins.input", return_value="n"), patch.object(deploy.platform, "machine", return_value="arm64"):
             with self.assertRaises(SystemExit):
                 deploy.ship(self.steam, "123", "1.2.3", [], None)
