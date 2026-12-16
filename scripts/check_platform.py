@@ -104,6 +104,11 @@ def check_profiles(base, exe, env, guard, home):
         "local": True, "agent_sha256": hashlib.sha256(guard.read_bytes()).hexdigest()
     }))
 
+    if os.name == "nt":
+        result = subprocess.check_output([base / exe.name, "ready"], env=env, timeout=120)
+        if result.strip() != b"ready":
+            raise SystemExit("Windows packaged AppContainer readiness check failed")
+
     # PZ resolves Lua files to their real paths before looking them up relative to cwd.
     work = Path(env["SZB_GAME_DIR"])
     if platform.system() == "Darwin":
@@ -213,6 +218,27 @@ printf 'shell' > shell.txt
         assert (data / "mod_storage/fixture.txt").read_text() == expected
 
         assert (data / "mod_storage/engine.txt").read_text() == engine
+
+    # An options-only installation must not rebuild the game tree on launch.
+    plain = "8" * 32
+    (profiles / plain).mkdir()
+    invoke(plain, "install-mods")
+    script.write_text("echo -Dzg.mod.reuse=true >> zombieguard.args")
+    invoke(plain, "install-script", script)
+    frozen = profiles / plain / "instance/game/projectzomboid.jar"
+    identity = frozen.stat().st_ino
+    for state in ("new", "restored"):
+        play(plain, "", state, "")
+        assert frozen.stat().st_ino == identity
+        assert not (frozen.parent / "zombieguard.args").exists()
+        assert (profiles / plain / "profile/mod_storage/reuse.txt").read_text() == "instance"
+    if os.name != "nt":
+        invoke(plain, "reset-environment")
+        script.write_text("echo modified > media/settings.txt")
+        invoke(plain, "shell", script)
+        assert (frozen.parent / "media/settings.txt").read_text() == "new source"
+        assert (work / "media/settings.txt").read_text() == "new source"
+    print("PASS read-only game reuse, independent settings and shell copy")
 
     camera_engine = "Camera" if os.name == "nt" else "CameraShell"
     play(a, "Aoriginal", "new", camera_engine)

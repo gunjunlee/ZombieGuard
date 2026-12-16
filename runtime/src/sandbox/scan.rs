@@ -33,8 +33,23 @@ struct Summary {
 }
 
 pub fn check_batch(dir: &Path) -> Result<()> {
-    let job = Job::Batch(require_real_dir(dir, "mod batch")?);
-    let summary: Summary = serde_json::from_slice(&run(&job, 256)?)?;
+    check_batch_in(dir, None)
+}
+
+pub fn check_batch_in(dir: &Path, prepared: Option<&super::Workspace>) -> Result<()> {
+    let dir = require_real_dir(dir, "mod batch")?;
+    let data = if let Some(scan) = prepared {
+        ensure!(
+            super::appcontainer_mode()
+                && dir.parent() == Some(scan.opts.root.join("readonly").as_path()),
+            "invalid scanner staging"
+        );
+        // The launcher populated this fresh scanner-only tree directly.
+        run_staged(scan, &Job::Batch(dir), 256)?
+    } else {
+        run_in(&super::Workspace::new()?, &Job::Batch(dir), 256)?
+    };
+    let summary: Summary = serde_json::from_slice(&data)?;
     ensure!(
         summary.severity != Some(Severity::Critical)
             && summary.severity.is_some() == (summary.findings > 0)
@@ -112,10 +127,6 @@ pub fn request(
     build_request(probe, opts, None, Some((scanner, inputs)), false)
 }
 
-fn run(job: &Job, limit: u64) -> Result<Vec<u8>> {
-    run_in(&super::Workspace::new()?, job, limit)
-}
-
 pub fn install(workspace: &super::Workspace, script: String) -> Result<()> {
     let reply = run_in(workspace, &Job::Install(script), 128)?;
     ensure!(
@@ -131,6 +142,9 @@ pub fn shell(workspace: &mut super::Workspace, script: String) -> Result<()> {
     run_in(workspace, &Job::Shell(script), 0)?;
     Ok(())
 }
+
+pub const MAX_INPUT_BYTES: u64 = 8 << 30;
+pub const MAX_INPUT_ENTRIES: usize = 200_000;
 
 fn copy_input(
     src: &Path,
@@ -170,8 +184,8 @@ fn copy_input(
 fn run_in(workspace: &super::Workspace, job: &Job, limit: u64) -> Result<Vec<u8>> {
     let staged;
     let job = if super::appcontainer_mode() {
-        let mut remaining = 8u64 << 30;
-        let mut entries = 200_000;
+        let mut remaining = MAX_INPUT_BYTES;
+        let mut entries = MAX_INPUT_ENTRIES;
         let mut copy = |source: &Path, index: usize| -> Result<PathBuf> {
             let parent = workspace.opts.root.join(format!("readonly/input-{index}"));
             ensure!(!parent.starts_with(source), "scan input includes workspace");
@@ -196,6 +210,10 @@ fn run_in(workspace: &super::Workspace, job: &Job, limit: u64) -> Result<Vec<u8>
     } else {
         job
     };
+    run_staged(workspace, job, limit)
+}
+
+fn run_staged(workspace: &super::Workspace, job: &Job, limit: u64) -> Result<Vec<u8>> {
     let inputs = match job {
         Job::Shell(_) | Job::Install(_) => &[][..],
         Job::Batch(dir) => std::slice::from_ref(dir),

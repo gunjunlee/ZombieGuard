@@ -77,6 +77,8 @@ PROTECTED = [
     "authors.json",
     "java/src/main/java/me/zed_0xff/zombie_buddy/KnownAuthors.java",
     "java/src/main/java/me/zed_0xff/zombie_buddy/Loader.java",
+    "java/src/main/java/me/zed_0xff/zombie_buddy/patches/Patch_Clipboard.java",
+    "java/src/main/java/me/zed_0xff/zombie_buddy/patches/Patch_ZipLogs.java",
     "java/src/main/java/me/zed_0xff/zombie_buddy/PatchEngine.java",
     "java/src/main/java/me/zed_0xff/zombie_buddy/PatchTransformer.java",
     "java/src/main/java/me/zed_0xff/zombie_buddy/patches/experimental/WatchesAPI.java",

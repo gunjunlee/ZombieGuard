@@ -6,6 +6,10 @@
 
 **Windows 10·11 실험 지원** · AppContainer로 오프라인 싱글플레이만 실행합니다. 멀티플레이와 CMD는 차단됩니다. 압축을 푼 폴더에서 PowerShell로 `./ZombieGuard.exe ready 2>&1 | Out-String`을 실행하세요. `ready`는 격리 준비 검사가 통과했다는 뜻입니다. 실제 게임 실행과 그래픽은 별도로 확인해야 합니다. NTFS에 설치하고 관리자 권한으로 실행하지 마세요.
 
+Windows에서는 그래픽 드라이버를 사용하기 위해 게임과 게임 시작 검사에 일반 AppContainer를 적용합니다. 모드도 Windows가 모든 앱 패키지에 허용한 파일, 레지스트리, COM 개체에 접근할 수 있습니다. 검사기와 설치기는 더 제한적인 LPAC를 사용합니다. 게임과 시작 검사에는 Java를 불러오기 위해 `registryRead`를 허용합니다. 게임 안의 모드도 이 권한으로 Windows가 허용한 레지스트리 정보를 읽을 수 있습니다. 모드 검사기와 설치기에는 이 권한을 주지 않습니다.
+
+Windows에서는 기본 프로필도 첫 실행 때 게임과 JVM을 복사합니다. 이 과정은 10분 이상 걸릴 수 있습니다. **파일 준비 중** 옆 숫자는 준비한 파일 수입니다. 숫자가 늘어나는 동안 런처를 열어 두세요. 완료되면 다음 실행부터 같은 사본을 재사용합니다.
+
 Steam의 **설정 → 저장 공간**에 등록한 다른 드라이브와 외장 디스크도 자동으로 확인합니다. 앱을 열기 전에 디스크를 연결하세요. Windows에서 게임 파일을 찾지 못하면 ZIP 전체를 새 폴더에 풀고 Steam에서 게임 파일 무결성을 확인하세요.
 
 ## 처음 쓰는 경우
@@ -41,6 +45,8 @@ Steam의 **설정 → 저장 공간**에 등록한 다른 드라이브와 외장
 
 ### 설치 셸
 
+게임 파일을 수정하지 않고 모드나 실행 옵션만 설치한 프로필은 다음 실행 때 기존 게임 사본을 직접 사용합니다. 모드는 실행할 때마다 별도로 검사합니다. 게임 데이터를 변경한 프로필은 실행용 파일 링크를 다시 준비합니다.
+
 이름이 있는 프로필에서 처음 설치 셸을 사용하거나 게임을 시작하면 Steam 게임의 미디어, 게임 JAR, 네이티브 라이브러리 등 필요한 파일을 따로 복사합니다. Steam 원본에 직접 설치해 둔 파일도 포함될 수 있으므로 깨끗한 설치에서 시작하세요. 프로필마다 게임 데이터 한 벌, 실제 셸 실행 중에는 임시 사본 한 벌만큼 공간을 준비하세요. Windows에서는 기본 프로필도 게임과 JVM을 한 번 복사해 재사용합니다. Steam 빌드나 게임 JAR이 바뀌면 변경된 파일만 복사합니다. 기존 세이브나 복원한 세이브는 권한 설정을 위해 처음 한 번 이전할 수 있습니다. 이후 자동 저장은 같은 폴더에 기록합니다.
 
 ZIP을 받았다면 빈 폴더에 해당 모드만 압축 해제하세요. 예를 들어 `다운로드/ExampleMod/`에 풀었다면 그 안의 스크립트를 선택하세요. 다운로드 폴더에 스크립트를 바로 두면 다른 다운로드 파일까지 설치기에 노출될 수 있습니다.
@@ -74,6 +80,8 @@ RUN verify.sh
 ## 프로필별 실행 설정
 
 서명 없는 Java 모드는 기본으로 차단됩니다. 필요한 경우 **고급 옵션 → 서명 없는 Java 모드 허용 → 적용**을 누르세요. 다음 실행에서 출처를 아는 모드만 하나씩 승인하세요. 이 옵션을 켜도 서명이 잘못된 파일이나 서명 없이 게임 시작 전에 실행되는 모드는 차단됩니다.
+
+Error Magnifier에서 복사를 누르면 게임 실행 중 런처의 **오류 복사**가 활성화됩니다. 런처로 전환해 내용을 확인한 뒤 **복사**를 누르세요. Windows, macOS, Linux에서 런처를 열어 둔 경우에만 사용할 수 있습니다. 최신 요청 한 건만 표시하며 32 KiB를 넘는 요청은 받지 않습니다. 게임이 보낸 텍스트에 개인 정보나 명령어가 포함될 수 있으니 공유하기 전에 확인하세요.
 
 **고급 옵션**에서 설치된 게임 버전을 고르고 **메모리 한도**를 2~32GB 사이에서 1GB씩 조절할 수 있습니다. **기본값**을 누르면 6GB로 돌아갑니다. **적용**을 누르면 다음 실행부터 반영됩니다. 해상도와 전체 화면은 게임 안에서 변경하세요. 기본 버전은 Steam 설치 버전입니다. 다른 버전을 내려받거나 Steam 설정을 변경하지 않습니다.
 
@@ -123,6 +131,10 @@ Windows에서는 `%USERPROFILE%\Zomboid`에서 읽습니다. 백업 경로의 `~
 
 **Experimental Windows 10 and 11 support** · AppContainer supports offline single-player only. Multiplayer and CMD are blocked. In PowerShell, run `./ZombieGuard.exe ready 2>&1 | Out-String` from the extracted folder. A successful check covers sandbox readiness. Game startup and graphics need separate verification. Use NTFS and run as a standard user. Each profile including the default caches a private game and JVM copy. After a Steam build or game JAR change, unchanged cached files are reused. Existing or imported saves may need a one-time migration before in-place autosaves.
 
+On Windows, the game and its startup check use a standard AppContainer for GPU access. Mods can access files, registry keys and COM objects available to all app packages. The scanner and installer use the more restrictive LPAC. The game and its startup check use `registryRead` to load Java. Mods in the game can read registry entries accessible with this capability. The mod scanner and installer do not receive it.
+
+On Windows, each profile, including Default, copies the game and its JVM on first launch. This can take more than ten minutes. The number next to **Preparing files** counts files processed. Leave the launcher open while it increases. Later launches reuse the completed copy.
+
 ZombieGuard checks additional libraries registered in **Steam → Settings → Storage**. Connect external drives before opening the app. On Windows, if the game files are missing, extract the entire ZIP into a new folder and verify the game files in Steam.
 
 **Press Play in Steam to open ZombieGuard after one-time setup.** Click Play to start the game, or Import saves to bring in an existing world on Windows, Mac or Linux. Your original game saves stay separate.
@@ -149,7 +161,9 @@ Click the profile name above **Play**, choose **Create** and enter a new name. I
 
 Use **Copy from** and check the installed mods, game version and memory, installer environment, game and mod settings or saves you want. Default supplies only launcher-pinned mods. Saves are opt-in and independent. Unsigned mod permission, execution approvals and Steam auto-start stay off. **Switch profile** changes the active profile for both the app and Steam. Quit the game first.
 
-Rename profiles from the list. Switch away before deleting one. Deleting a profile permanently removes its worlds and backups. Named profiles copy game data on first play or installation. Start with a clean game. Allow room for one copy per profile and an extra temporary copy while running a native shell. The trusted bundled JVM stays shared. If the game JAR changes, switch back or reset and reinstall.
+Profiles with only mods or launch options reuse the private game copy directly. Mods are still scanned at launch. Profiles with modified game assets rebuild the session links.
+
+Rename profiles from the list. Switch away before deleting one. Deleting a profile permanently removes its worlds and backups. Named profiles copy game data on first play or installation. Start with a clean game. Allow room for one copy per profile and an extra temporary copy while running a native shell. On macOS and Linux the trusted bundled JVM stays shared. If the game JAR changes, switch back or reset and reinstall.
 
 Open **Mods → Install shell**. Restricted mode handles mkdir, cp/copy and echo. Bash scripts, recipes and manual commands are available on Mac and Linux only. Windows reads supported instructions in restricted mode without running CMD. Extract each ZIP into its own empty folder, such as `Downloads/ExampleMod/`. Select the script inside it. A script placed directly in Downloads could read unrelated files there. Its entire contents become the read-only `MOD_DIR`. The working directory is a disposable `GAME_DIR`. Use **Enter commands** for a one-shot multiline session. No interactive input or downloads. Changes to game assets are supported. Keep the JVM, game JAR and native libraries intact. Only append `-Dzg.mod.*` properties to `zombieguard.args`. Mods under `mods/<name>/42` receive normal checks. Python installers and additional Java agents are unsupported. Installing the Workshop component of PZO 4.7.3 does not activate its separate optimization engine. On Mac the manual MooGL installer for Viewpoint stops at the architecture check.
 
@@ -160,6 +174,8 @@ Select a `.zg` recipe starting with `FROM game` or `FROM <game JAR SHA-256>`, th
 Choose **Mods** on the game’s main menu. Downloaded subscriptions and local mods appear there. Enable the ones you want and go back. The game remembers your choices. Turning a mod off keeps your subscription.
 
 To keep a mod on at every launch, open **Mods** in ZombieGuard. Search by name or Workshop number. Check the mods, review them with **Selected only**, then click **Apply**. Use **Add folder** for mods in other locations. Do not enable the original ZombieBuddy alongside this app. You may need to approve mods again each time. Unsigned Java mods are blocked by default. To review them, choose **Advanced → Allow unsigned Java mods → Apply**. Approve only mods you trust at the next launch. Invalid signatures and unsigned preloads remain blocked. If a mod prevents startup, use **Mods → Clear mod selection** in the app.
+
+On Windows, macOS and Linux, keep the launcher open. Click copy in Error Magnifier, switch to ZombieGuard and choose **Copy error**. Review the text before clicking **Copy**. The launcher retains only the last request during play and ignores requests over 32 KiB. Check for private information or commands before sharing.
 
 ### Launch and save settings
 

@@ -14,8 +14,10 @@ struct Entry {
     loaded: bool,
 }
 
+type Scan = fn(&Path, Option<&sandbox::Workspace>) -> Result<()>;
+
 pub(super) struct Catalog {
-    scan: fn(&Path) -> Result<()>,
+    scan: Scan,
     entries: Vec<Entry>,
     batch: usize,
     pub(super) budget: ModBudget,
@@ -174,7 +176,7 @@ fn preview(source: &Path, dest: &Path, budget: &mut Budget) -> Result<String> {
 }
 
 impl Catalog {
-    pub(super) fn new(scan: fn(&Path) -> Result<()>) -> Self {
+    pub(super) fn new(scan: Scan) -> Self {
         Self {
             scan,
             entries: Vec::new(),
@@ -252,7 +254,7 @@ impl Catalog {
             }
         }
         if !self.entries.is_empty() {
-            (self.scan)(previews.path())?;
+            (self.scan)(previews.path(), None)?;
             publish_batch(previews.path(), mods)?;
             let list = self
                 .entries
@@ -298,8 +300,17 @@ impl Catalog {
             flags.len() == self.entries.len() && flags.iter().all(|&f| f <= 1),
             "invalid mod request"
         );
-        let scratch = tempfile::tempdir_in(root.parent().unwrap())?;
+        // In LPAC the first snapshot must inherit the scanner SID, never
+        // the running game's SID. Only publish a separate copy after success.
+        let scan = sandbox::appcontainer_mode()
+            .then(sandbox::Workspace::new)
+            .transpose()?;
+        let scratch = match &scan {
+            Some(ws) => tempfile::tempdir_in(ws.opts.root.join("readonly"))?,
+            None => tempfile::tempdir_in(root.parent().unwrap())?,
+        };
         self.budget.check_space(scratch.path())?;
+        let before = (self.budget.entries, self.budget.payload);
         let mut pending = Vec::new();
         for (slot, entry) in self.entries.iter_mut().enumerate() {
             if flags[slot] != 1 || entry.loaded {
@@ -340,7 +351,18 @@ impl Catalog {
             pending.push((entry, dest));
         }
         ensure!(!pending.is_empty(), "empty mod request");
-        (self.scan)(scratch.path())?;
+        if scan.is_some() {
+            // Keep the same limits as the scanner's own copy_input. snapshot
+            // charges nested entries. Add the batch and slot roots.
+            let entries = before.0 - self.budget.entries + 1 + pending.len();
+            let bytes = self.budget.payload - before.1;
+            ensure!(
+                entries <= sandbox::scan::MAX_INPUT_ENTRIES
+                    && bytes <= sandbox::scan::MAX_INPUT_BYTES,
+                "scan input too large"
+            );
+        }
+        (self.scan)(scratch.path(), scan.as_ref())?;
         for (entry, dest) in pending {
             fs::rename(&entry.preview, dest.with_extension("preview"))?;
             if sandbox::appcontainer_mode() {
@@ -372,7 +394,7 @@ mod tests {
         fs::create_dir_all(&mods)?;
         fs::create_dir_all(root.join("allowed"))?;
         // These deterministic tests run on builders without an OS backend.
-        let mut catalog = Catalog::new(|dir| {
+        let mut catalog = Catalog::new(|dir, _| {
             use secure_zombie_buddy::{policy::ScanPolicy, scanner::scan_paths};
             let policy = ScanPolicy::default();
             let report = scan_paths(&[dir.to_owned()], &policy, None)?;

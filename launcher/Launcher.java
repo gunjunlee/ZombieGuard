@@ -32,7 +32,11 @@ public final class Launcher {
     final JButton mods = button("", this::chooseMods);
     final JButton profiles = button("", this::chooseProfile);
     final JButton settings = button(tr("고급 옵션", "Advanced"), this::advanced);
-    final JButton transfer = button(tr("세이브 가져오기", "Import saves"), this::chooseImport);
+    final JButton transfer = button(tr("세이브 가져오기", "Import saves"), () -> {
+        if (this.session == null) chooseImport();
+        else previewCopy();
+    });
+    String pendingCopy;
     Options options;
     Profile profile;
     Process session;
@@ -476,6 +480,8 @@ public final class Launcher {
         mods.setText(tr("모드", "Mods") + (options.selected.isEmpty() ? "" : "  " + options.selected.size()));
         mods.setEnabled(true);
         settings.setEnabled(true);
+        pendingCopy = null;
+        transfer.setText(tr("세이브 가져오기", "Import saves"));
         transfer.setEnabled(true);
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
     }
@@ -1594,11 +1600,32 @@ public final class Launcher {
         start(lastServer);
     }
 
+    void previewCopy() {
+        String text = pendingCopy;
+        if (text == null) return;
+        var preview = new JTextArea(text, 15, 60);
+        preview.setEditable(false);
+        preview.setLineWrap(true);
+        preview.setCaretPosition(0);
+        var cancel = tr("취소", "Cancel");
+        if (JOptionPane.showOptionDialog(frame, new JScrollPane(preview),
+                tr("게임에서 보낸 텍스트를 확인하세요", "Review text from the game"),
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE, null,
+                new Object[]{tr("복사", "Copy"), cancel}, cancel) != 0) return;
+        try {
+            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(
+                new java.awt.datatransfer.StringSelection(text), null);
+        } catch (IllegalStateException e) {
+            error(tr("클립보드가 사용 중입니다. 다시 시도하세요.", "Clipboard busy. Try again."));
+        }
+    }
+
     void start(String server) {
         profiles.setEnabled(false);
         play.setEnabled(false);
         multiplayer.setEnabled(false);
         settings.setEnabled(false);
+        transfer.setText(tr("오류 복사", "Copy error"));
         transfer.setEnabled(false);
         mods.setEnabled(false);
         play.setText(tr("시작 중…", "Starting…"));
@@ -1612,7 +1639,11 @@ public final class Launcher {
                     play.setBackground(new Color(0x993f3f));
                     play.setEnabled(true);
                 });
-            });
+            }, message -> SwingUtilities.invokeLater(() -> multiplayer.setText(message)), text ->
+                    SwingUtilities.invokeLater(() -> {
+                        pendingCopy = text;
+                        transfer.setEnabled(true);
+                    }));
             SwingUtilities.invokeLater(() -> {
                 if (steam && problem == null) System.exit(0);
                 idle();
@@ -1623,15 +1654,15 @@ public final class Launcher {
 
     // Steam and the Play button share the same settings, approval and save path.
     static String playGame(Profile profile, Options options, String exe, Path common, String server, boolean steam,
-                           java.util.function.Consumer<Process> started) {
+                           java.util.function.Consumer<Process> started, java.util.function.Consumer<String> progress,
+                           java.util.function.Consumer<String> copy) {
         try {
             ProcessBuilder command = options.command(exe, common, server, profile);
             Process child = steam ? new SteamSession().start(command) : command.start();
             started.accept(child);
             byte[] detail;
-            try (var in = child.getInputStream()) {
-                detail = in.readNBytes(8192);
-                in.transferTo(OutputStream.nullOutputStream());
+            try (var in = new BufferedInputStream(child.getInputStream())) {
+                detail = launchOutput(in, progress, copy);
             }
             int exit = child.waitFor();
             if (exit == 0 || exit == 130) return null;
@@ -1642,10 +1673,62 @@ public final class Launcher {
         }
     }
 
+    // Keep diagnostics bounded and show only launcher-defined messages.
+    static byte[] launchOutput(InputStream in, java.util.function.Consumer<String> progress,
+                               java.util.function.Consumer<String> copy) throws IOException {
+        var detail = new ByteArrayOutputStream();
+        var line = new ByteArrayOutputStream();
+        for (int ch; (ch = in.read()) != -1;) {
+            if (ch != '\n' && line.size() < 43702) {
+                line.write(ch);
+                continue;
+            }
+            String text = line.toString(StandardCharsets.US_ASCII).stripTrailing();
+            if (!text.startsWith("ZG_COPY ") && detail.size() < 8192) {
+                detail.write(line.toByteArray(), 0, Math.min(8192 - detail.size(), line.size()));
+                if (detail.size() < 8192) detail.write('\n');
+            }
+            line.reset();
+            if (ch != '\n') {
+                while ((ch = in.read()) != -1 && ch != '\n') {}
+                continue;
+            }
+            if (text.startsWith("ZG_COPY ")) {
+                try {
+                    byte[] bytes = Base64.getDecoder().decode(text.substring(8));
+                    if (bytes.length > 32768) continue;
+                    String value = new String(bytes, StandardCharsets.UTF_8)
+                        .replace("\r\n", "\n").replaceAll("[\\p{Cc}\\p{Cf}&&[^\\n\\t]]", "");
+                    if (!value.isBlank()) copy.accept(value);
+                } catch (IllegalArgumentException ignored) { /* malformed game data */ }
+                continue;
+            }
+            if (text.equals("ZG_CACHE done")) progress.accept(tr("게임 시작 중…", "Starting game…"));
+            else if (text.matches("ZG_CACHE [0-9]{1,9}"))
+                progress.accept(tr("파일 준비 중 ", "Preparing files ") + text.substring(9));
+        }
+        if (detail.size() < 8192 && !line.toString(StandardCharsets.US_ASCII).startsWith("ZG_COPY "))
+            detail.write(line.toByteArray(), 0, Math.min(8192 - detail.size(), line.size()));
+        return detail.toByteArray();
+    }
+
     static String failure(String reason, boolean hasMods) {
+        var gameExit = java.util.regex.Pattern.compile("(?m)^ZG_GAME_EXIT (-?[0-9]{1,10})$").matcher(reason);
+        if (gameExit.find())
+            return tr("게임 프로세스가 종료되었습니다. 종료 코드 ", "Game process exited with code ") + gameExit.group(1)
+                    + "\n" + tr("PowerShell에서 시작 검사 실행", "Run the startup check in PowerShell")
+                    + "\n.\\ZombieGuard.exe play-smoke 2>&1 | Out-String";
         if (reason.contains("Windows offline only"))
             return tr("AppContainer에서는 오프라인 게임과 제한 모드 설치만 가능합니다.",
                     "AppContainer supports offline play and restricted installation only.");
+        if (reason.contains("Windows AppContainer sandbox self-test failed") && reason.contains("0xC0000142"))
+            return tr("격리 검사기에서 Windows DLL 초기화에 실패했습니다. 게임을 시작하지 않았습니다.",
+                    "Windows DLL initialization failed in the sandbox check. Game not started.") + " (0xC0000142)";
+        var stage = java.util.regex.Pattern.compile(
+                "Windows AppContainer launch: ([A-Za-z0-9(): ]{1,100}Win32 error [0-9]{1,10})").matcher(reason);
+        if (stage.find())
+            return tr("AppContainer 격리 검사 실패로 실행을 차단했습니다.", "Execution blocked: AppContainer isolation check failed.")
+                    + "\n" + stage.group(1);
         if (reason.contains("Windows AppContainer") || (LPAC && reason.contains("sandbox self-test")))
             return tr("AppContainer 격리 실패로 차단했습니다. PowerShell에서 .\\ZombieGuard.exe ready를 실행하세요.",
                     "AppContainer isolation failed. Run .\\ZombieGuard.exe ready in PowerShell.");
@@ -1733,7 +1816,7 @@ public final class Launcher {
                 SwingUtilities.invokeLater(() -> new Launcher(args[0], library, args[2], saved, steam, active));
                 return;
             }
-            problem = playGame(active, saved, args[0], library.resolve("common"), null, true, child -> {});
+            problem = playGame(active, saved, args[0], library.resolve("common"), null, true, child -> {}, message -> {}, text -> {});
             if (problem == null) System.exit(0);
         } catch (IOException | IllegalArgumentException e) {
             problem = tr("앱 설정을 읽을 수 없습니다. 이 파일을 확인하세요.\n",

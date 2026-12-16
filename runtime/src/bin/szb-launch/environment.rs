@@ -86,7 +86,10 @@ fn freeze(profile: &Profile, game: &GameInstall, source: Option<&Path>) -> Resul
         && (!marker.try_exists()?
             || fs::read_to_string(require_regular_file(&marker, "cache version")?)? != stamp);
     if !exists || refresh {
-        eprintln!("Preparing a private game copy");
+        let mut prepared = 0;
+        if offline {
+            eprintln!("ZG_CACHE 0");
+        }
         let tmp = tempfile::tempdir_in(profile.base())?;
         let dir = tmp.path().join("game");
         sandbox::private_game_dir(&dir, profile.base(), false)?;
@@ -108,6 +111,7 @@ fn freeze(profile: &Profile, game: &GameInstall, source: Option<&Path>) -> Resul
                     reuse.then_some(old.as_path()),
                     &jre.join(item.file_name()),
                     0,
+                    &mut prepared,
                 )?;
             }
             fs::write(tmp.path().join("cache-version"), &stamp)?;
@@ -118,16 +122,14 @@ fn freeze(profile: &Profile, game: &GameInstall, source: Option<&Path>) -> Resul
             let item = item?;
             if base_entry(&item.file_name().to_string_lossy().to_ascii_lowercase()) {
                 let dest = dir.join(item.file_name());
-                if reuse {
-                    refresh_assets(
-                        &item.path(),
-                        Some(&live.join("game").join(item.file_name())),
-                        &dest,
-                        0,
-                    )?;
-                } else {
-                    copy_assets(&item.path(), &dest, 0)?;
-                }
+                let previous = live.join("game").join(item.file_name());
+                refresh_assets(
+                    &item.path(),
+                    reuse.then_some(previous.as_path()),
+                    &dest,
+                    0,
+                    &mut prepared,
+                )?;
             }
         }
         ensure!(
@@ -146,6 +148,9 @@ fn freeze(profile: &Profile, game: &GameInstall, source: Option<&Path>) -> Resul
             }
         } else {
             fs::rename(tmp.path(), &live)?;
+        }
+        if offline {
+            eprintln!("ZG_CACHE done");
         }
     }
     require_real_dir(&live, "private game")?;
@@ -191,7 +196,13 @@ pub(super) fn offline_default(
     Ok(())
 }
 
-fn refresh_assets(src: &Path, old: Option<&Path>, dest: &Path, depth: u8) -> Result<()> {
+fn refresh_assets(
+    src: &Path,
+    old: Option<&Path>,
+    dest: &Path,
+    depth: u8,
+    prepared: &mut u64,
+) -> Result<()> {
     ensure!(depth < 64, "game directory too deep");
     if src.is_dir() {
         require_real_dir(src, "game directory")?;
@@ -210,9 +221,12 @@ fn refresh_assets(src: &Path, old: Option<&Path>, dest: &Path, depth: u8) -> Res
                 previous.as_deref(),
                 &dest.join(item.file_name()),
                 depth + 1,
+                prepared,
             )?;
         }
-    } else if let Some(prev) = old
+        return Ok(());
+    }
+    if let Some(prev) = old
         && prev.is_file()
         && identical(src, prev)?
     {
@@ -223,11 +237,15 @@ fn refresh_assets(src: &Path, old: Option<&Path>, dest: &Path, depth: u8) -> Res
         open_regular(src)?;
         fs::copy(src, dest)?;
     }
+    *prepared += 1;
+    if sandbox::appcontainer_mode() && prepared.is_multiple_of(500) {
+        eprintln!("ZG_CACHE {prepared}");
+    }
     Ok(())
 }
 
 fn copy_assets(src: &Path, dest: &Path, depth: u8) -> Result<()> {
-    refresh_assets(src, None, dest, depth)
+    refresh_assets(src, None, dest, depth, &mut 0)
 }
 
 type Files = BTreeMap<PathBuf, PathBuf>;
@@ -382,8 +400,7 @@ fn copy_file(src: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-fn materialize(base: &Path, env: &Path, dest: &Path, game: &GameInstall) -> Result<()> {
-    let deleted = compose(env, dest, game)?;
+fn materialize(base: &Path, dest: &Path, deleted: &BTreeSet<PathBuf>) -> Result<()> {
     // Links exist only between this profile's immutable base and its read-only session.
     for (key, path) in files(base, false)? {
         let target = dest.join(&key);
@@ -537,14 +554,19 @@ pub(super) fn install(profile: &Profile, path: &Path, shell: bool) -> Result<()>
     let base = freeze(profile, &game, None)?;
     let tmp = pending(profile, &profile.base().join("environment"), &game)?;
     let env = tmp.path().join("environment");
-    let before = tmp.path().join("before");
+    let mut before = tmp.path().join("before");
     let dest = root.join("allowed/game");
+    let deleted = compose(&env, &before, &game)?;
     if shell {
-        materialize(&base, &env, &before, &game)?;
+        if deleted.is_empty() && fs::read_dir(&before)?.next().is_none() {
+            // Copy the frozen base into the writable sandbox exactly once.
+            before = base.clone();
+        } else {
+            materialize(&base, &before, &deleted)?;
+        }
         copy_assets(&before, &dest, 0)?;
         sandbox::scan::shell(&mut workspace, script.to_owned())?;
     } else {
-        compose(&env, &before, &game)?;
         snapshot(&before, &dest, 0, &mut budget)?;
         sandbox::scan::install(&workspace, script.to_owned())?;
     }
@@ -624,6 +646,48 @@ pub(super) fn install(profile: &Profile, path: &Path, shell: bool) -> Result<()>
     commit(profile, &tmp, &game)
 }
 
+// The session already stages mods and JVM properties separately. Only
+// changes to the game itself need a new tree of links to the frozen base.
+fn needs_overlay(session: &Path, deleted: &BTreeSet<PathBuf>) -> Result<bool> {
+    if !deleted.is_empty() {
+        return Ok(true);
+    }
+    for entry in fs::read_dir(session)? {
+        let name = entry?.file_name();
+        if name != "mods" && name != "zombieguard.args" {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(unix)]
+fn validate_base(dir: &Path, depth: u8, budget: &mut ModBudget) -> Result<()> {
+    ensure!(depth < 48, "game directory too deep");
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if depth == 0 {
+            ensure!(
+                base_entry(&entry.file_name().to_string_lossy().to_ascii_lowercase()),
+                "unexpected cached game entry"
+            );
+        }
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            budget.entry(0)?;
+            validate_base(
+                &require_real_dir(&entry.path(), "game directory")?,
+                depth + 1,
+                budget,
+            )?;
+        } else {
+            ensure!(kind.is_file(), "invalid cached game file");
+            budget.entry(entry.metadata()?.len())?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn activate(
     profile: &Profile,
     game: &mut GameInstall,
@@ -637,17 +701,20 @@ pub(super) fn activate(
     if sandbox::appcontainer_mode() {
         game.java = cached_java(&base, game)?;
     }
-    let dest = if sandbox::appcontainer_mode() && !env.try_exists()? {
-        base
+    let parent = tmp.path().join("session");
+    sandbox::private_game_dir(&parent, profile.base(), false)?;
+    let session = parent.join("game");
+    let deleted = compose(&env, &session, game)?;
+    argv.extend(options(&session)?);
+    let scripts = session.join("mods");
+    let dest = if needs_overlay(&session, &deleted)? {
+        materialize(&base, &session, &deleted)?;
+        session
     } else {
-        let parent = tmp.path().join("session");
-        sandbox::private_game_dir(&parent, profile.base(), false)?;
-        let dest = parent.join("game");
-        materialize(&base, &env, &dest, game)?;
-        dest
+        #[cfg(unix)]
+        validate_base(&base, 0, &mut ModBudget::default())?;
+        base
     };
-    argv.extend(options(&dest)?);
-    let scripts = dest.join("mods");
     if scripts.try_exists()? {
         let mut paths = fs::read_dir(&scripts)?
             .map(|e| sandbox::utf8(&e?.path()))
@@ -677,6 +744,38 @@ pub(super) fn activate(
 mod tests {
     use super::*;
     #[test]
+    fn only_game_changes_need_session_links() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        let mut deleted = BTreeSet::new();
+        assert!(!needs_overlay(dir, &deleted)?);
+        fs::create_dir(dir.join("mods"))?;
+        fs::write(dir.join("zombieguard.args"), "-Dzg.mod.test=true")?;
+        assert!(!needs_overlay(dir, &deleted)?);
+        deleted.insert(PathBuf::from("media/old"));
+        assert!(needs_overlay(dir, &deleted)?);
+        fs::create_dir(dir.join("media"))?;
+        assert!(needs_overlay(dir, &BTreeSet::new())?);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reused_base_rejects_links_and_injected_mods() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let base = tmp.path();
+        fs::create_dir(base.join("media"))?;
+        fs::write(base.join("media/map"), "map")?;
+        validate_base(base, 0, &mut ModBudget::default())?;
+        std::os::unix::fs::symlink("../other", base.join("media/link"))?;
+        assert!(validate_base(base, 0, &mut ModBudget::default()).is_err());
+        fs::remove_file(base.join("media/link"))?;
+        fs::create_dir(base.join("mods"))?;
+        assert!(validate_base(base, 0, &mut ModBudget::default()).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn refresh_reuses_only_unchanged_private_files() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let src = tmp.path().join("steam");
@@ -686,10 +785,14 @@ mod tests {
         for name in ["same", "changed", "removed"] {
             fs::write(src.join(name), b"old")?;
         }
-        refresh_assets(&src, None, &old, 0)?;
+        let mut count = 0;
+        refresh_assets(&src, None, &old, 0, &mut count)?;
+        assert_eq!(count, 3);
         fs::remove_file(src.join("removed"))?;
         fs::write(src.join("changed"), b"new")?;
-        refresh_assets(&src, Some(&old), &fresh, 0)?;
+        count = 0;
+        refresh_assets(&src, Some(&old), &fresh, 0, &mut count)?;
+        assert_eq!(count, 2);
         assert!(!fresh.join("removed").exists());
         assert_eq!(fs::read(fresh.join("changed"))?, b"new");
         assert_eq!(fs::read(old.join("changed"))?, b"old");

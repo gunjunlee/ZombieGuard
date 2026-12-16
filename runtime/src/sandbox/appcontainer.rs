@@ -1,4 +1,4 @@
-//! LPAC backend. Only new private directories receive package permissions.
+//! AppContainer for the game JVM and its probe, LPAC for other processes. Only new private directories receive package permissions.
 //! Each run has a fresh package SID. A separate file capability is scoped
 //! to one game profile and is never granted to the scanner or installer.
 use super::{ContainerRequest, WaitResult};
@@ -50,23 +50,166 @@ fn sid_text(sid: PSID) -> Result<String> {
     }
 }
 
-fn token_info(process: HANDLE, class: TOKEN_INFORMATION_CLASS) -> Result<[usize; 128]> {
+fn user_sid() -> Result<String> {
+    // TOKEN_USER contains an interior pointer. Keep the backing buffer at a stable address.
     let mut token = null_mut();
-    let mut info = [0usize; 128];
+    let mut user = [0usize; 128];
     let mut used = 0;
-    // SAFETY: the token handle is owned on success, the buffer is pointer-aligned.
     unsafe {
-        check(OpenProcessToken(process, TOKEN_QUERY, &mut token))?;
+        check(OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_QUERY,
+            &mut token,
+        ))?;
         let token = OwnedHandle::from_raw_handle(token);
         check(GetTokenInformation(
             token.as_raw_handle(),
-            class,
-            info.as_mut_ptr().cast(),
-            size_of_val(&info) as u32,
+            TokenUser,
+            user.as_mut_ptr().cast(),
+            size_of_val(&user) as u32,
             &mut used,
         ))?;
+        sid_text((*(user.as_ptr() as *const TOKEN_USER)).User.Sid)
     }
-    Ok(info)
+}
+
+// Check a specific read bit, never owner rights. The user's grant is the
+// same in both checks. Only the SID satisfying the lowbox check changes.
+fn permits_read(token: &OwnedHandle, user: &str, package: &str) -> Result<bool> {
+    let acl = wide(&format!("O:SYG:SYD:P(A;;0x1;;;{user})(A;;0x1;;;{package})"));
+    let mut sd = null_mut();
+    let mut privileges = PRIVILEGE_SET::default();
+    let mut size = size_of_val(&privileges) as u32;
+    let mut granted = 0;
+    let mut allowed = 0;
+    // SAFETY: the descriptor is owned until AccessCheck returns. No generic
+    // rights are requested or present in the DACL.
+    unsafe {
+        check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            acl.as_ptr(),
+            SDDL_REVISION,
+            &mut sd,
+            null_mut(),
+        ))
+        .context("ConvertStringSecurityDescriptor")?;
+        let result = check(AccessCheck(
+            sd,
+            token.as_raw_handle(),
+            1,
+            &GENERIC_MAPPING::default(),
+            &mut privileges,
+            &mut size,
+            &mut granted,
+            &mut allowed,
+        ));
+        LocalFree(sd);
+        result.context("AccessCheck")?;
+    }
+    ensure!(
+        (allowed != 0 && granted == 1) || (allowed == 0 && granted == 0),
+        "inconsistent AccessCheck result"
+    );
+    Ok(allowed != 0)
+}
+
+fn verify_container(process: HANDLE, package: &str, registry: &Cap, jvm: bool) -> Result<()> {
+    let mut token = null_mut();
+    let mut duplicate = null_mut();
+    let mut container = 0u32;
+    let mut used = 0;
+    // SAFETY: the process remains suspended. Both token handles are owned
+    // on success. AccessCheck requires an impersonation token.
+    let identity = unsafe {
+        check(OpenProcessToken(
+            process,
+            TOKEN_QUERY | TOKEN_DUPLICATE,
+            &mut token,
+        ))
+        .context("OpenProcessToken")?;
+        let token = OwnedHandle::from_raw_handle(token);
+        check(GetTokenInformation(
+            token.as_raw_handle(),
+            TokenIsAppContainer,
+            std::ptr::from_mut(&mut container).cast(),
+            size_of::<u32>() as u32,
+            &mut used,
+        ))
+        .context("GetTokenInformation(AppContainer)")?;
+        ensure!(used == 4 && container == 1, "missing AppContainer token");
+        check(DuplicateToken(
+            token.as_raw_handle(),
+            SecurityIdentification,
+            &mut duplicate,
+        ))
+        .context("DuplicateToken")?;
+        OwnedHandle::from_raw_handle(duplicate)
+    };
+    // Winsock may be unavailable inside LPAC. Independently reject network
+    // capabilities on every suspended probe, worker and JVM.
+    for kind in [
+        WinCapabilityInternetClientSid,
+        WinCapabilityInternetClientServerSid,
+        WinCapabilityPrivateNetworkClientServerSid,
+    ] {
+        let mut sid = [0u32; SECURITY_MAX_SID_SIZE as usize / 4];
+        let mut size = size_of_val(&sid) as u32;
+        let mut granted = 0;
+        // SAFETY: sid is DWORD aligned and remains live for both calls.
+        unsafe {
+            check(CreateWellKnownSid(
+                kind,
+                null_mut(),
+                sid.as_mut_ptr().cast(),
+                &mut size,
+            ))
+            .context("CreateWellKnownSid")?;
+            check(CheckTokenCapability(
+                identity.as_raw_handle(),
+                sid.as_mut_ptr().cast(),
+                &mut granted,
+            ))
+            .context("CheckTokenCapability")?;
+        }
+        ensure!(granted == 0, "unexpected network capability {kind}");
+    }
+    let mut granted = 0;
+    // SAFETY: the derived SID and identification token live through the call.
+    unsafe {
+        check(CheckTokenCapability(
+            identity.as_raw_handle(),
+            *registry.0,
+            &mut granted,
+        ))
+        .context("CheckTokenCapability(registryRead)")?;
+    }
+    ensure!((granted != 0) == jvm, "unexpected registryRead capability");
+    // TokenIsLessPrivilegedAppContainer can return ERROR_INVALID_PARAMETER.
+    // Only the game and its probe may use ALL APPLICATION PACKAGES resources.
+    let user = user_sid().context("TokenUser")?;
+    ensure!(
+        permits_read(&identity, &user, package)?,
+        "missing package access"
+    );
+    ensure!(
+        permits_read(&identity, &user, "S-1-15-2-1")? == jvm,
+        "unexpected AppContainer privilege level"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn ordinary_process_is_not_an_appcontainer() {
+    let result = verify_container(
+        unsafe { GetCurrentProcess() },
+        "S-1-15-2-1",
+        &named_capability("registryRead").unwrap(),
+        false,
+    );
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "missing AppContainer token"
+    );
 }
 
 fn name(home: &Path) -> Result<Vec<u16>> {
@@ -132,9 +275,13 @@ fn capability(key: &str) -> Result<Cap> {
         key.len() == 64 && key.bytes().all(|x| x.is_ascii_hexdigit()),
         "invalid profile key"
     );
+    named_capability(&format!("ZombieGuard.Files.{key}"))
+}
+
+fn named_capability(name: &str) -> Result<Cap> {
     let mut groups = Cap(null_mut(), 0);
     let mut sid = Cap(null_mut(), 0);
-    let name = wide(&format!("ZombieGuard.Files.{key}"));
+    let name = wide(name);
     unsafe {
         check(DeriveCapabilitySidsFromName(
             name.as_ptr(),
@@ -199,26 +346,7 @@ fn private_dir(path: &Path, package: &str, writable: bool) -> Result<()> {
     } else {
         ("0x1200a9", "")
     };
-    // TOKEN_USER contains an interior pointer. Keep the backing buffer at a stable address.
-    let mut token = null_mut();
-    let mut user = [0usize; 128];
-    let mut used = 0;
-    let owner = unsafe {
-        check(OpenProcessToken(
-            GetCurrentProcess(),
-            TOKEN_QUERY,
-            &mut token,
-        ))?;
-        let token = OwnedHandle::from_raw_handle(token);
-        check(GetTokenInformation(
-            token.as_raw_handle(),
-            TokenUser,
-            user.as_mut_ptr().cast(),
-            size_of_val(&user) as u32,
-            &mut used,
-        ))?;
-        sid_text((*(user.as_ptr() as *const TOKEN_USER)).User.Sid)?
-    };
+    let owner = user_sid()?;
     // Owner Rights removes implicit WRITE_DAC for the lowbox owner.
     let acl = wide(&format!(
         "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{owner})(A;OICI;RC;;;OW)(A;OICI;{rights};;;{package}){label}"
@@ -260,7 +388,8 @@ impl Attributes {
                 count,
                 0,
                 &mut size,
-            ))?;
+            ))
+            .context("InitializeProcThreadAttributeList")?;
             Ok(Self(buf))
         }
     }
@@ -275,7 +404,8 @@ impl Attributes {
                 size_of_val(value),
                 null_mut(),
                 null(),
-            ))?;
+            ))
+            .with_context(|| format!("UpdateProcThreadAttribute({key:#x})"))?;
         }
         Ok(())
     }
@@ -312,13 +442,15 @@ fn job() -> Result<OwnedHandle> {
             JobObjectExtendedLimitInformation,
             std::ptr::from_ref(&limits).cast(),
             size_of_val(&limits) as u32,
-        ))?;
+        ))
+        .context("JobProcessLimits")?;
         check(SetInformationJobObject(
             handle,
             JobObjectBasicUIRestrictions,
             std::ptr::from_ref(&ui).cast(),
             size_of_val(&ui) as u32,
-        ))?;
+        ))
+        .context("JobUIRestrictions")?;
         Ok(owned)
     }
 }
@@ -369,6 +501,17 @@ pub(super) fn spawn(req: ContainerRequest) -> Result<Child> {
         .find(|(k, _)| k == "SZB_PROFILE_CAP")
         .map(|(_, key)| capability(key))
         .transpose()?;
+    let registry = named_capability("registryRead")?;
+    let jvm = env.iter().any(|(k, v)| k == "SZB_JVM" && v == "1");
+    if jvm {
+        let path = Path::new(exe);
+        ensure!(
+            !ui.disable
+                && (path.ends_with("java.exe")
+                    || path.canonicalize()? == readonly.join("szb-probe.exe")),
+            "invalid JVM capability target"
+        );
+    }
     let fs = req.filesystem.context("missing file policy")?;
     let permitted = |file: &Path| -> Result<bool> {
         let canonical = file.canonicalize()?;
@@ -404,10 +547,10 @@ pub(super) fn spawn(req: ContainerRequest) -> Result<Child> {
         block.extend(wide(&format!("{key}={value}")));
     }
     block.push(0);
-    let job = job()?;
-    let (stdin, input) = io::pipe()?;
-    let (output, stdout) = io::pipe()?;
-    let (errors, stderr) = io::pipe()?;
+    let job = job().context("JobObject")?;
+    let (stdin, input) = io::pipe().context("CreatePipe")?;
+    let (output, stdout) = io::pipe().context("CreatePipe")?;
+    let (errors, stderr) = io::pipe().context("CreatePipe")?;
     let handles = [
         stdin.as_raw_handle(),
         stdout.as_raw_handle(),
@@ -425,29 +568,38 @@ pub(super) fn spawn(req: ContainerRequest) -> Result<Child> {
             AppContainerSid: sid.0,
             ..Default::default()
         };
-        let mut file_cap = SID_AND_ATTRIBUTES::default();
-        if let Some(cap) = &cap {
-            file_cap.Sid = *cap.0;
-            file_cap.Attributes = 4; // SE_GROUP_ENABLED
-            caps.Capabilities = &mut file_cap;
-            caps.CapabilityCount = 1;
+        let mut grants: Vec<_> = cap
+            .iter()
+            .chain(jvm.then_some(&registry))
+            .map(|sid| SID_AND_ATTRIBUTES {
+                Sid: *sid.0,
+                Attributes: 4,
+            }) // SE_GROUP_ENABLED
+            .collect();
+        if !grants.is_empty() {
+            caps.Capabilities = grants.as_mut_ptr();
+            caps.CapabilityCount = grants.len() as u32;
         }
         let jobs = [job.as_raw_handle()];
         let lpac = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
         let restrict = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
         let no_win32k = 1u64 << 28;
-        let mut attrs = Attributes::new(if headless { 6 } else { 5 })?;
+        let mut attrs = Attributes::new(4 + u32::from(!jvm) + u32::from(headless))?;
         for h in handles {
             check(SetHandleInformation(
                 h,
                 HANDLE_FLAG_INHERIT,
                 HANDLE_FLAG_INHERIT,
-            ))?;
+            ))
+            .context("SetHandleInformation")?;
         }
         attrs.add(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &handles)?;
         attrs.add(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs)?;
         attrs.add(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &caps)?;
-        attrs.add(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &lpac)?;
+        // Windows GPU drivers need the standard package grants for WGL.
+        if !jvm {
+            attrs.add(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &lpac)?;
+        }
         attrs.add(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &restrict)?;
         if headless {
             attrs.add(PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &no_win32k)?;
@@ -468,25 +620,23 @@ pub(super) fn spawn(req: ContainerRequest) -> Result<Child> {
             1,
             CREATE_UNICODE_ENVIRONMENT
                 | CREATE_SUSPENDED
-                | CREATE_NO_WINDOW
+                // A hidden console can still require conhost during DLL
+                // initialization. The single-process job uses only pipes.
+                | DETACHED_PROCESS
                 | EXTENDED_STARTUPINFO_PRESENT,
             block.as_ptr().cast(),
             cwd.as_ptr(),
             &si.StartupInfo,
             &mut pi,
-        ))?;
+        ))
+        .context("CreateProcessW")?;
         let thread = OwnedHandle::from_raw_handle(pi.hThread);
         let process = OwnedHandle::from_raw_handle(pi.hProcess);
-        for class in [TokenIsAppContainer, TokenIsLessPrivilegedAppContainer] {
-            ensure!(
-                token_info(pi.hProcess, class)?[0] as u32 == 1,
-                "missing restricted AppContainer token"
-            );
-        }
-        ensure!(
-            ResumeThread(thread.as_raw_handle()) == 1,
-            "cannot start isolated process"
-        );
+        verify_container(pi.hProcess, &sid_text(sid.0)?, &registry, jvm)
+            .context("AppContainer token")?;
+        let previous = ResumeThread(thread.as_raw_handle());
+        check((previous != u32::MAX) as i32).context("ResumeThread")?;
+        ensure!(previous == 1, "unexpected suspend count");
         Ok(Child {
             job,
             process,

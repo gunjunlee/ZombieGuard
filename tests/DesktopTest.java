@@ -132,6 +132,28 @@ public final class DesktopTest {
                 child = ui(() -> app.session);
             }
             if (child == null || !child.isAlive()) throw new AssertionError("Play did not start child");
+            for (int i = 0; i < 150 && ui(() -> app.pendingCopy == null); i++) Thread.sleep(40);
+            if (!ui(() -> app.transfer.isEnabled() && "한글 오류 복사".equals(app.pendingCopy)))
+                throw new AssertionError("missing game text");
+            SwingUtilities.invokeLater(() -> app.transfer.doClick());
+            JDialog preview = null;
+            for (int i = 0; i < 150 && preview == null; i++) {
+                Thread.sleep(40);
+                preview = ui(() -> {
+                    for (Window w : app.frame.getOwnedWindows())
+                        if (w instanceof JDialog d && d.isShowing()) return d;
+                    return null;
+                });
+            }
+            JDialog dialog = preview;
+            ui(() -> {
+                if (dialog == null || find(dialog, JTextArea.class,
+                        t -> !t.isEditable() && "한글 오류 복사".equals(t.getText())) == null)
+                    throw new AssertionError("missing clipboard preview");
+                dialog.dispatchEvent(new WindowEvent(dialog, WindowEvent.WINDOW_CLOSING));
+                return null;
+            });
+            System.out.println("PASS manual clipboard preview and cancel");
             child.getOutputStream().close();
             if (!child.waitFor(5, TimeUnit.SECONDS) || child.exitValue() != 0)
                 throw new AssertionError("child arguments or stop signal");
@@ -139,6 +161,8 @@ public final class DesktopTest {
                 if (ui(() -> app.session == null && app.play.isEnabled() && app.settings.isEnabled())) {
                     // Exercise the actual close button. dispose() alone leaves JVM shutdown to AWT.
                     ui(() -> {
+                        if (app.pendingCopy != null || !app.transfer.isEnabled())
+                            throw new AssertionError("clipboard request survived game exit");
                         if (app.frame.getDefaultCloseOperation() != JFrame.EXIT_ON_CLOSE)
                             throw new AssertionError("launcher close still disabled");
                         System.out.println("PASS desktop window, settings, mod search, restart, Play and child exit");

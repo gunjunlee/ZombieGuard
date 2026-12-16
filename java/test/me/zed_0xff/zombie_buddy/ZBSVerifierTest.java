@@ -146,6 +146,8 @@ class ZBSVerifierTest {
         assertFalse(result.flags().has(MF_SIGNED));
         assertEquals(AUTHOR_ID, result.uploaderID());
         assertFalse(result.flags().has(MF_VALID));
+        assertTrue(result.notice().contains("고급 옵션 → 서명 없는 Java 모드 허용 → 적용"));
+        assertTrue(result.notice().contains("Advanced > Allow unsigned Java mods > Apply"));
         assertEquals("missing .zbs file; allow_unsigned_mods=false", result.blockReason());
     }
 

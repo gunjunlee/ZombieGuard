@@ -335,6 +335,7 @@ public final class SwingApprovalMain {
             JRadioButton noB = new JRadioButton("No", !defaultYes);
             forceDisableAllow[i] = zbsNo || steamBanYes;
             if (forceDisableAllow[i]) {
+                if (zbsNo) yesB.setToolTipText("<html>" + escapeHtml(e.zbs.notice()).replace("\n", "<br/>") + "</html>");
                 yesB.setEnabled(false);
                 noB.setEnabled(false);
                 noB.setSelected(true);

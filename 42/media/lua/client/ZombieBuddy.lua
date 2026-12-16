@@ -1,3 +1,8 @@
+-- Build 42.23 split the keyboard and joypad callbacks. Older mods replace DoTileBuilding.
+if not Events.OnDoTileBuilding2 and Events.OnDoTileBuilding_Keyboard then
+    Events.OnDoTileBuilding2 = Events.OnDoTileBuilding_Keyboard
+end
+
 if ZombieBuddy and ZombieBuddy.LogOverlay then
     ZombieBuddy.LogOverlay.addFilter("[CleanUI] Skipping invalid")
     ZombieBuddy.LogOverlay.addFilter("\" overrides ")

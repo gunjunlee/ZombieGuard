@@ -52,6 +52,10 @@ public final class MainScreenState {
                 installed += id.equals("SampleA") ? "A" + Files.readString(mod.resolve("fixture.txt")) : "B";
         }
         Files.writeString(cache.resolve("mod_storage/fixture.txt"), installed);
+        if (Boolean.getBoolean("zg.mod.reuse")) {
+            Path parent = Path.of("").toAbsolutePath().getParent();
+            Files.writeString(cache.resolve("mod_storage/reuse.txt"), parent.getFileName().toString());
+        }
         String engine = "";
         for (String name : new String[]{"Camera", "Speed", "Plain"}) {
             String key = name.toLowerCase(java.util.Locale.ROOT);

@@ -28,6 +28,9 @@ import java.util.regex.Pattern;
  * The Ed25519 public key (64 hex) is read from the locally loaded known authors list only; no remote lookup is performed.
  */
 public final class ZBSVerifier {
+    public static final String UNSIGNED_NOTICE = "Unsigned (Advanced)\n"
+        + "신뢰하는 모드라면 게임 종료 후 ZombieGuard에서\\n고급 옵션 → 서명 없는 Java 모드 허용 → 적용을 선택하세요.\\n다시 실행한 뒤 해당 JAR을 승인하세요.\n"
+        + "For trusted mods only, quit the game and open ZombieGuard.\\nChoose Advanced > Allow unsigned Java mods > Apply.\\nRestart and approve the JAR.";
 
     /** SteamID64: 17-digit decimal account id (Workshop {@code creator} uses the same form). */
     private static final Pattern LINE_STEAM_ID = Pattern.compile("^SteamID64:(\\d{17})$");
@@ -51,7 +54,7 @@ public final class ZBSVerifier {
         }
 
         static CheckResult missingNotAllowed(SteamID64 uploaderID) {
-            return new CheckResult(ModFlags.EMPTY, null, uploaderID, "Missing .zbs file (allow_unsigned_mods=false)",
+            return new CheckResult(ModFlags.EMPTY, null, uploaderID, UNSIGNED_NOTICE,
                 "missing .zbs file; allow_unsigned_mods=false", null);
         }
     }

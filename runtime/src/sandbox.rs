@@ -4,7 +4,21 @@ mod appcontainer;
 pub mod scan;
 #[cfg(windows)]
 pub fn spawn(req: ContainerRequest) -> Result<appcontainer::Child> {
-    appcontainer::spawn(req).context("Windows AppContainer launch")
+    appcontainer::spawn(req)
+        .map_err(|err| {
+            // Keep the stage and code readable through legacy PowerShell encodings.
+            let Some(code) = err
+                .downcast_ref::<std::io::Error>()
+                .and_then(std::io::Error::raw_os_error)
+            else {
+                return err;
+            };
+            let mut stages: Vec<_> = err.chain().map(ToString::to_string).collect();
+            stages.pop();
+            stages.push(format!("Win32 error {code}"));
+            anyhow::anyhow!("{}", stages.join(": "))
+        })
+        .context("Windows AppContainer launch")
 }
 #[cfg(not(windows))]
 pub fn spawn(req: ContainerRequest) -> Result<v1::MxcProcess> {
@@ -107,6 +121,14 @@ pub fn platform_support() -> Platform {
 pub struct Platform {
     pub supported: bool,
     pub reason: Option<String>,
+}
+
+fn policy_backend(jvm: bool) -> &'static str {
+    if cfg!(windows) && jvm {
+        "windows-appcontainer"
+    } else {
+        backend_name()
+    }
 }
 
 pub fn backend_name() -> &'static str {
@@ -390,7 +412,7 @@ fn probe_command(probe_exe: &Path, opts: &ProbeOptions) -> Result<String> {
     let exec_target = opts.exec_target.as_ref();
     let protected_dir = opts.protected_dir.as_ref();
     let mut argv = vec![
-        probe_exe.to_string_lossy().into_owned(),
+        utf8(probe_exe)?,
         "--root".into(),
         root.to_string_lossy().into_owned(),
         "--secret".into(),
@@ -433,6 +455,8 @@ pub struct Workspace {
     pub opts: ProbeOptions,
     #[cfg(windows)]
     _profile: appcontainer::Profile,
+    #[cfg(windows)]
+    _escape_link: std::fs::File,
     _temp: tempfile::TempDir,
     _listener: TcpListener,
 }
@@ -457,8 +481,15 @@ impl Workspace {
             &base.join("protected"),
         )?;
         let listener = TcpListener::bind("127.0.0.1:0")?;
-        opts.network_target = Some(listener.local_addr()?);
+        let target = listener.local_addr()?;
+        #[cfg(windows)]
+        std::net::TcpStream::connect_timeout(&target, std::time::Duration::from_millis(1500))
+            .context("Cannot verify loopback connection outside isolation")?;
+        opts.network_target = Some(target);
         Ok(Self {
+            #[cfg(windows)]
+            _escape_link: crate::probe::pin_escape_link(&opts)
+                .context("validating probe junction")?,
             opts,
             #[cfg(windows)]
             _profile: profile,
@@ -563,12 +594,13 @@ fn build_request(
     let path = format!(r"{}\System32", std::env::var("SystemRoot")?);
     #[cfg(unix)]
     let path = "/usr/bin:/bin".to_owned();
+    let jvm = game.is_some_and(|g| g.java.ends_with("java.exe"));
     let mut env = vec![
         ("PATH".into(), path),
         // An empty Linux locale makes the JVM reject non-ASCII file names.
         #[cfg(target_os = "linux")]
         ("LC_CTYPE".into(), "C.UTF-8".into()),
-        ("SZB_SANDBOX_BACKEND".into(), backend_name().into()),
+        ("SZB_SANDBOX_BACKEND".into(), policy_backend(jvm).into()),
         ("SZB_SANDBOX_ACTIVE".into(), "1".into()),
     ];
     if appcontainer_mode()
@@ -581,6 +613,11 @@ fn build_request(
     }
     #[cfg(windows)]
     {
+        // A JVM and its preflight share the same capability set. Scanner and
+        // installer requests never have GameAccess.
+        if jvm {
+            env.push(("SZB_JVM".into(), "1".into()));
+        }
         env.push(("LOCALAPPDATA".into(), home_str.clone()));
         for key in ["SystemRoot", "windir"] {
             env.push((key.into(), std::env::var(key)?));
@@ -741,6 +778,19 @@ pub fn verify(request: &mut ContainerRequest, digest: &str) -> Result<ProbeRepor
         "sandbox policy warnings: {:?}",
         result.warnings
     );
+    #[cfg(windows)]
+    if let WaitResult::Exited(code) = result.outcome
+        && code as u32 == 0xc0000142
+    {
+        let policy = if request.ui.as_ref().is_some_and(|ui| ui.disable) {
+            "headless"
+        } else {
+            "game"
+        };
+        bail!(
+            "Windows AppContainer sandbox self-test failed ({policy}, detached): STATUS_DLL_INIT_FAILED (0xC0000142)"
+        );
+    }
     ensure!(
         matches!(result.outcome, WaitResult::Exited(0)),
         "sandbox self-test failed ({:?}): {} {}",
@@ -749,7 +799,12 @@ pub fn verify(request: &mut ContainerRequest, digest: &str) -> Result<ProbeRepor
         String::from_utf8_lossy(&result.stderr)
     );
     let report: ProbeReport = serde_json::from_slice(&result.stdout)?;
-    report.verify(backend_name(), digest)?;
+    let jvm = request
+        .environment
+        .iter()
+        .flatten()
+        .any(|(k, v)| k == "SZB_JVM" && v == "1");
+    report.verify(policy_backend(jvm), digest)?;
     Ok(report)
 }
 

@@ -71,6 +71,13 @@ public final class LauncherTest {
     }
     static void testWorlds() throws Exception {
         for (boolean mods : List.of(false, true)) {
+            check(Launcher.failure("ZG_CACHE done\nZG_GAME_EXIT -1073741502\r\n", mods)
+                    .contains("-1073741502"), "Windows game exit code");
+            check(!Launcher.failure("ZG_GAME_EXIT 6 fake", mods).contains("play-smoke"), "malformed exit code");
+            check(Launcher.failure("Windows AppContainer sandbox self-test failed (game, detached): STATUS_DLL_INIT_FAILED (0xC0000142)", mods)
+                    .contains("0xC0000142"), "Windows probe initialization failure");
+            String diagnostic = Launcher.failure("Windows AppContainer launch: LPAC: AccessCheck: Win32 error 87\nprivate", mods);
+            check(diagnostic.contains("LPAC: AccessCheck: Win32 error 87") && !diagnostic.contains("private"), "Windows failure stage");
             check(Launcher.failure("Windows AppContainer self-test", mods).contains("ready"), "AppContainer check");
             check(Launcher.failure("BLOCKED: Windows offline only", mods).contains("offline"), "offline mode");
         }
@@ -94,7 +101,19 @@ public final class LauncherTest {
                     List.of(Path.of("Sandbox/Newer"), Path.of("Rising/내 월드")), "complete single-player worlds, newest first");
         } finally { deleteTree(root); }
     }
-    static void testProgress() {
+    static void testProgress() throws IOException {
+        var phases = new ArrayList<String>();
+        byte[] output = ("ZG_CACHE 500\r\nZG_CACHE bad\nZG_CACHE done\n" + "x".repeat(9000)).getBytes();
+        byte[] detail = Launcher.launchOutput(new java.io.ByteArrayInputStream(output), phases::add, text -> { throw new AssertionError(); });
+        equal(phases, List.of("Preparing files 500", "Starting game…"), "Windows cache phases");
+        equal(detail.length, 8192, "bounded launch output");
+        var copies = new ArrayList<String>();
+        String encoded = java.util.Base64.getEncoder().encodeToString(
+            "한글\r\ntrace\u202e".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        String stream = "ZG_COPY bad!\nZG_COPY " + "A".repeat(50000) + "\nZG_COPY " + encoded + "\r\n";
+        detail = Launcher.launchOutput(new java.io.ByteArrayInputStream(stream.getBytes()), phases::add, copies::add);
+        equal(copies, List.of("한글\ntrace"), "bounded manual clipboard preview");
+        equal(detail.length, 0, "exclude clipboard text from diagnostics");
         check(Launcher.failure("local agent JAR verification failed", false).contains("-local.zip"), "local guidance");
         check(Launcher.failure("Steam Workshop agent JAR", false).contains("-local.zip"), "pre-release guidance");
         equal(Launcher.Progress.parse("ZG_PROGRESS settings-backup 0").percent(), 0, "settings backup");

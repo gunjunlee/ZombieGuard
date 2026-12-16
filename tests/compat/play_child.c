@@ -8,5 +8,7 @@ int main(int argc, char **argv) {
         strcmp(argv[3], "13") || strcmp(argv[4], "auto") || strlen(argv[5]) < strlen(mod) ||
         strcmp(argv[5] + strlen(argv[5]) - strlen(mod), mod))
         return 2;
+    puts("ZG_COPY 7ZWc6riAIOyYpOulmCDrs7Xsgqw=");
+    fflush(stdout);
     return getchar() == EOF && feof(stdin) ? 0 : 3;
 }

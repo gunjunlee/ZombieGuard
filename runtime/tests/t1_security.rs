@@ -152,7 +152,7 @@ fn t1_probe_passes_under_hardened_policy() {
 }
 
 #[test]
-fn windows_test_java_uses_game_ui_without_additional_grants() -> anyhow::Result<()> {
+fn windows_jvm_policy_preserves_file_and_network_limits() -> anyhow::Result<()> {
     use mxc_sdk::v1::policy::ClipboardPolicy;
     let (_dir, opts) = fixture_setup();
     let probe = probe_exe();
@@ -174,6 +174,27 @@ fn windows_test_java_uses_game_ui_without_additional_grants() -> anyhow::Result<
             session: None,
         };
         let request = sandbox::request(&probe, &opts, Some(&access))?;
+        assert_eq!(
+            request
+                .environment
+                .as_ref()
+                .unwrap()
+                .iter()
+                .any(|(k, v)| k == "SZB_JVM" && v == "1"),
+            cfg!(windows) && exe == &java
+        );
+        let expected = if cfg!(windows) && exe == &java {
+            "windows-appcontainer"
+        } else {
+            sandbox::backend_name()
+        };
+        assert!(
+            request
+                .environment
+                .iter()
+                .flatten()
+                .any(|(k, v)| k == "SZB_SANDBOX_BACKEND" && v == expected)
+        );
         let ui = request.ui.unwrap();
         assert_eq!(ui.disable, disabled);
         assert_eq!(ui.clipboard, ClipboardPolicy::None);
@@ -601,6 +622,13 @@ fn scanner_policy_denies_input_writes_sibling_reads_and_network() -> anyhow::Res
         ]
     );
     assert_eq!(req.inherit_default_environment, Some(false));
+    assert!(
+        !req.environment
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|(k, _)| k == "SZB_JVM")
+    );
     let ui = req.ui.as_ref().unwrap();
     assert!(ui.disable && !ui.allow_input_injection);
     assert_eq!(ui.clipboard, ClipboardPolicy::None);
@@ -612,6 +640,30 @@ fn scanner_policy_denies_input_writes_sibling_reads_and_network() -> anyhow::Res
     req.command = sandbox::quote_command(&probe_argv(&probe, &opts, opts.network_target))?;
     sandbox::verify(&mut req, TEST_POLICY_HASH)?;
     assert!(!input.join("evil.txt").exists());
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn jvm_probe_must_attempt_a_blocked_tcp_connection() -> anyhow::Result<()> {
+    let (_workspace, opts) = fixture_setup();
+    let access = sandbox::GameAccess {
+        java: &opts.root.join("readonly/bin/java.exe"),
+        readonly: &[],
+        cwd: &opts.root.join("readonly"),
+        gui: true,
+        profile: None,
+        session: None,
+    };
+    let mut request = sandbox::request(&probe_exe(), &opts, Some(&access))?;
+    let report = sandbox::verify(&mut request, TEST_POLICY_HASH)?;
+    let tcp = report
+        .checks
+        .iter()
+        .find(|c| c.name == "network_connect")
+        .unwrap();
+    assert_eq!(tcp.actual_allowed, Some(false));
+    assert_eq!(tcp.detail, opts.network_target.map(|addr| addr.to_string()));
     Ok(())
 }
 

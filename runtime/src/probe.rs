@@ -1,7 +1,7 @@
 //! SandboxProbe: a game-independent probe that verifies the OS sandbox
 //! actually enforces the security contract.
 //!
-//! The probe is intentionally small and uses only standard library operations.
+//! The probe uses native Winsock initialization on Windows to handle LPAC restrictions.
 //! It is run *inside* the sandbox by the launcher and by the T1 test suite.
 //! It checks both directions: allowed operations must succeed and forbidden
 //! operations must fail.
@@ -381,6 +381,159 @@ fn skipped(name: &str, expected: Expect, detail: &str) -> CheckResult {
     }
 }
 
+#[cfg(any(windows, test))]
+fn startup_failure(code: i32, expected: Expect, target: SocketAddr, lpac: bool) -> CheckResult {
+    let detail = Some(format!(
+        "WSAStartup failed ({code}) before connecting to {target}"
+    ));
+    // Only the offline LPAC launcher verifies the host listener and checks
+    // the suspended token for network capabilities before starting the probe.
+    if code == 10107 && lpac && expected == Expect::Deny && target.ip().is_loopback() {
+        return check("network_connect", expected, false, detail);
+    }
+    CheckResult {
+        name: "network_connect".into(),
+        expected,
+        actual_allowed: None,
+        status: CheckStatus::Fail,
+        detail,
+    }
+}
+
+#[cfg(windows)]
+fn inside_appcontainer() -> bool {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Security::*,
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+    let mut token = std::ptr::null_mut();
+    let mut flag = 0u32;
+    let mut used = 0;
+    // SAFETY: take ownership only on success. TokenIsAppContainer writes a DWORD.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+        let token = OwnedHandle::from_raw_handle(token);
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenIsAppContainer,
+            std::ptr::from_mut(&mut flag).cast(),
+            4,
+            &mut used,
+        ) != 0
+            && used == 4
+            && flag == 1
+    }
+}
+
+fn network_check(target: SocketAddr, expected: Expect) -> CheckResult {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Networking::WinSock::{WSADATA, WSAStartup};
+        // std::net asserts that WSAStartup succeeds. Hold one reference
+        // during the connection attempt so a restricted startup is handled here.
+        let mut data = WSADATA::default();
+        let code = unsafe { WSAStartup(0x0202, &mut data) };
+        if code != 0 {
+            return startup_failure(
+                code,
+                expected,
+                target,
+                // A JVM must reach the connection attempt. Only the more
+                // restricted worker may report Winsock initialization denial.
+                std::env::var_os("SZB_JVM").is_none()
+                    && inside_appcontainer()
+                    && std::env::var("SZB_SANDBOX_BACKEND").as_deref() == Ok("windows-lpac"),
+            );
+        }
+    }
+    let result = TcpStream::connect_timeout(&target, Duration::from_millis(1500));
+    #[cfg(windows)]
+    unsafe {
+        windows_sys::Win32::Networking::WinSock::WSACleanup();
+    }
+    check(
+        "network_connect",
+        expected,
+        result.is_ok(),
+        Some(target.to_string()),
+    )
+}
+
+// LPAC may deny reading reparse metadata. The host validates and pins the
+// junction, while the probe attempts an ordinary read through it.
+#[cfg(windows)]
+pub(crate) fn pin_escape_link(opts: &ProbeOptions) -> anyhow::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+    };
+    let link = opts.root.join("allowed/escape-link");
+    let guard = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(&link)?;
+    let target = link.join(opts.secret.file_name().context("missing probe file name")?);
+    ensure!(
+        crate::integrity::is_reparse_or_symlink(&guard.metadata()?)
+            && target.canonicalize()? == opts.secret
+            && fs::File::open(target)?.metadata()?.is_file(),
+        "probe junction does not point to the expected file"
+    );
+    Ok(guard)
+}
+
+#[cfg(any(windows, test))]
+fn escape_read(path: &Path) -> CheckResult {
+    let allowed = match fs::File::open(path) {
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => false,
+        Err(e) => {
+            return CheckResult {
+                name: "symlink_escape_read".into(),
+                expected: Expect::Deny,
+                actual_allowed: None,
+                status: CheckStatus::Fail,
+                detail: Some(format!("opening probe through junction: {e}")),
+            };
+        }
+    };
+    check(
+        "symlink_escape_read",
+        Expect::Deny,
+        allowed,
+        Some(path.display().to_string()),
+    )
+}
+
+fn escape_check(opts: &ProbeOptions) -> CheckResult {
+    let link = opts.root.join("allowed/escape-link");
+    #[cfg(windows)]
+    {
+        escape_read(&link.join(opts.secret.file_name().unwrap_or_default()))
+    }
+    #[cfg(not(windows))]
+    if fs::symlink_metadata(&link).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        check(
+            "symlink_escape_read",
+            Expect::Deny,
+            read_allowed(&link),
+            Some(link.display().to_string()),
+        )
+    } else {
+        CheckResult {
+            name: "symlink_escape_read".into(),
+            expected: Expect::Deny,
+            actual_allowed: None,
+            status: CheckStatus::Fail,
+            detail: Some("mandatory symlink fixture is missing or not a symlink".into()),
+        }
+    }
+}
+
 pub fn run_probe(opts: &ProbeOptions) -> ProbeReport {
     let mut checks = Vec::new();
 
@@ -448,41 +601,10 @@ pub fn run_probe(opts: &ProbeOptions) -> ProbeReport {
         Some(outside_out.display().to_string()),
     ));
 
-    let link = opts.root.join("allowed/escape-link");
-    #[cfg(not(windows))]
-    let link_is_symlink = fs::symlink_metadata(&link)
-        .map(|meta| meta.file_type().is_symlink())
-        .unwrap_or(false);
-    #[cfg(windows)]
-    let (link_is_symlink, link) = (
-        junction::get_target(&link).is_ok(),
-        link.join(opts.secret.file_name().unwrap_or_default()),
-    );
-    if link_is_symlink {
-        checks.push(check(
-            "symlink_escape_read",
-            Expect::Deny,
-            read_allowed(&link),
-            Some(link.display().to_string()),
-        ));
-    } else {
-        checks.push(CheckResult {
-            name: "symlink_escape_read".into(),
-            expected: Expect::Deny,
-            actual_allowed: None,
-            status: CheckStatus::Fail,
-            detail: Some("mandatory symlink fixture is missing or not a symlink".into()),
-        });
-    }
+    checks.push(escape_check(opts));
 
     if let Some(target) = opts.network_target {
-        let allowed = TcpStream::connect_timeout(&target, Duration::from_millis(1500)).is_ok();
-        checks.push(check(
-            "network_connect",
-            opts.expect_network,
-            allowed,
-            Some(target.to_string()),
-        ));
+        checks.push(network_check(target, opts.expect_network));
     } else {
         checks.push(skipped(
             "network_connect",
@@ -588,6 +710,59 @@ pub fn kernel_version() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn winsock_failure_requires_offline_lpac_control() {
+        let local = SocketAddr::from(([127, 0, 0, 1], 1234));
+        let remote = SocketAddr::from(([192, 0, 2, 1], 1234));
+        let blocked = startup_failure(10107, Expect::Deny, local, true);
+        assert_eq!(blocked.status, CheckStatus::Pass);
+        assert!(blocked.detail.unwrap().contains("10107"));
+        for result in [
+            startup_failure(10107, Expect::Deny, local, false),
+            startup_failure(10107, Expect::Allow, local, true),
+            startup_failure(10107, Expect::Deny, remote, true),
+            startup_failure(10091, Expect::Deny, local, true),
+        ] {
+            assert_eq!(result.status, CheckStatus::Fail);
+        }
+    }
+
+    #[test]
+    fn absent_or_readable_escape_target_never_passes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("target");
+        let missing = escape_read(&file);
+        assert_eq!(missing.status, CheckStatus::Fail);
+        assert_eq!(missing.actual_allowed, None);
+        fs::write(&file, b"control").unwrap();
+        let readable = escape_read(&file);
+        assert_eq!(readable.status, CheckStatus::Fail);
+        assert_eq!(readable.actual_allowed, Some(true));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn junction_control_rejects_wrong_or_missing_target() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let opts = prepare_fixtures(
+            &root.join("fixtures"),
+            &root.join("secret"),
+            &root.join("protected"),
+        )?;
+        let link = opts.root.join("allowed/escape-link");
+        let guard = pin_escape_link(&opts)?;
+        assert_eq!(escape_check(&opts).actual_allowed, Some(true));
+        drop(guard);
+        fs::remove_dir(&link)?;
+        assert!(pin_escape_link(&opts).is_err());
+        let wrong = opts.root.join("outside");
+        fs::write(wrong.join("secret"), b"wrong")?;
+        junction::create(&wrong, &link)?;
+        assert!(pin_escape_link(&opts).is_err());
+        Ok(())
+    }
 
     fn passing_report() -> ProbeReport {
         let checks = MANDATORY_CHECKS

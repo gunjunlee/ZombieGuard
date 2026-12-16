@@ -13,7 +13,7 @@ public final class SandboxGuard {
         var home = Path.of(System.getProperty("user.home"));
         var backend = env.getOrDefault("SZB_SANDBOX_BACKEND", "");
         if (!"1".equals(env.get("SZB_SANDBOX_ACTIVE"))
-                || !Set.of("mxc-seatbelt", "mxc-bubblewrap", "windows-lpac").contains(backend)
+                || !Set.of("mxc-seatbelt", "mxc-bubblewrap", "windows-appcontainer").contains(backend)
                 || !env.getOrDefault("SZB_POLICY_SHA256", "").matches("[0-9a-f]{64}")
                 || env.containsKey("SZB_HOST_SECRET")
                 || !home.equals(Path.of(env.getOrDefault("HOME", "")))
