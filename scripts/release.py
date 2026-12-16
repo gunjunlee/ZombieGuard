@@ -39,6 +39,8 @@ def assets(archives, version, item, agent):
             "doc/PLAY.md", "THIRD_PARTY.txt")}
         required.update(f"{binaries}/{name}{suffix}" for name in (
             "szb-probe", "szb-scan", "szb-launch" if mac else "ZombieGuard"))
+        if match[1] == "windows":
+            required.add(f"{binaries}/szb-scan-worker.exe")
         optional = set()
         if mac:
             required.update({f"{MACOS_APP}/Contents/Info.plist", f"{MACOS_APP}/Contents/Resources/ZombieGuard.icns"})

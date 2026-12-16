@@ -204,7 +204,10 @@ def package(
     exe = ".exe" if plat == "windows" else ""
 
     binaries = []
-    for stem in ("szb-launch", "szb-probe", "szb-scan"):
+    names = ["szb-launch", "szb-probe", "szb-scan"]
+    if plat == "windows":
+        names.append("szb-scan-worker")
+    for stem in names:
         path = regular_file(root / "runtime" / "target" / "release" / (stem + exe), f"release binary {stem}{exe}")
         if path.stat().st_size == 0:
             raise PackageError(f"release binary is empty: {path.name}")

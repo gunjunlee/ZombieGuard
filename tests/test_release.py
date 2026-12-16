@@ -22,7 +22,7 @@ class ReleaseTests(unittest.TestCase):
 
     def make_package(self, extra=None):
         with ZipFile(self.archive, "w") as z:
-            for name in ("ZombieGuard.exe", "szb-probe.exe", "szb-scan.exe", "launcher-ui.jar",
+            for name in ("ZombieGuard.exe", "szb-probe.exe", "szb-scan.exe", "szb-scan-worker.exe", "launcher-ui.jar",
                          "LICENSE.txt", "CREDITS.txt", "doc/PLAY.md", "SECURITY.md", "THIRD_PARTY.txt"):
                 z.writestr(f"{self.archive.stem}/{name}", b"test")
             z.writestr(f"{self.archive.stem}/workshop.json", json.dumps(self.config))

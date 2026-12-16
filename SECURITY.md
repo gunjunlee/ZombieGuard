@@ -20,7 +20,7 @@ On Windows only, a headless test JVM with no profile or multiplayer session uses
 
 ### Scanner isolation
 
-The launcher still enumerates files, copies bounded snapshots and checks mod and map metadata. Each batch of pinned mods, catalog previews or requested dependencies goes to a fresh `szb-scan` worker for YARA-X, class and archive inspection before publication. The standalone CLI uses the same isolation for the paths selected by its caller.
+The launcher still enumerates files, copies bounded snapshots and checks mod and map metadata. Each batch of pinned mods, catalog previews or requested dependencies goes to a fresh `szb-scan` worker for YARA-X, class and archive inspection before publication. The standalone CLI uses the same isolation for the paths selected by its caller. Windows uses a dedicated `szb-scan-worker.exe` to keep the MXC host’s shell imports out of the headless worker. Win32k remains disabled for scans.
 
 MXC probes the worker's grants separately. The worker has its own temporary home, read-only inputs and no game profile, GUI, clipboard or network grant, even in multiplayer. The trusted package must include both the scanner and probe. Missing tools, failed checks, warnings, worker failure or an invalid response stop inspection. The worker has a 75-second timeout. The launcher accepts only a bounded summary (256 bytes). The standalone CLI accepts a full report up to 64 MiB. Isolation limits access to the host. A compromised worker could still return a false verdict.
 

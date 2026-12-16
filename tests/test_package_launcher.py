@@ -52,6 +52,8 @@ class PackageLauncherTests(unittest.TestCase):
             binary = release / (stem + suffix)
             binary.write_bytes(b"binary-" + stem.encode())
             binary.chmod(mode)
+        if suffix:
+            (release / "szb-scan-worker.exe").write_bytes(b"worker")
         ui = root / "build" / "launcher-ui.jar"
         ui.parent.mkdir(parents=True)
         ui.write_bytes(b"trusted ui")
@@ -193,6 +195,7 @@ class PackageLauncherTests(unittest.TestCase):
         self.assertIn(f"{stem}/ZombieGuard.exe", names)
         self.assertIn(f"{stem}/szb-probe.exe", names)
         self.assertIn(f"{stem}/szb-scan.exe", names)
+        self.assertIn(f"{stem}/szb-scan-worker.exe", names)
         self.assertIn(f"{stem}/launcher-ui.jar", names)
         self.assertIn(f"{stem}/ZombieBuddy.jar", names)
         self.assertIn(f"{stem}/checks/check_game.py", names)

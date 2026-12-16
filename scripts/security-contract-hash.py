@@ -96,6 +96,7 @@ PROTECTED = [
     "tests/selector/driver/42/media/lua/client/ZGSelectionTest.lua",
     "runtime/src/bin/szb-probe.rs",
     "runtime/src/bin/szb-scan.rs",
+    "runtime/src/bin/szb-scan-worker.rs",
     "runtime/src/scanner.rs",
     "runtime/src/integrity.rs",
     "runtime/src/probe.rs",

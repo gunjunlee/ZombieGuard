@@ -78,7 +78,14 @@ fn run(job: &Job, limit: u64) -> Result<Vec<u8>> {
     let sibling =
         |name: &str| exe.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     let probe = require_regular_file(&sibling("szb-probe"), "scanner sandbox probe")?;
-    let scanner = require_regular_file(&sibling("szb-scan"), "mod scanner")?;
+    // The MXC host imports shell32 on Windows. Keep those imports out of
+    // the worker so it can start with Win32k disabled.
+    let worker = if cfg!(windows) {
+        "szb-scan-worker"
+    } else {
+        "szb-scan"
+    };
+    let scanner = require_regular_file(&sibling(worker), "mod scanner")?;
     let workspace = super::Workspace::new()?;
     let opts = &workspace.opts;
     // Never grant the game a path into this job or put mod names in a shell command.

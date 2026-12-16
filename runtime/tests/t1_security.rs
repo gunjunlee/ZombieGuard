@@ -509,9 +509,17 @@ fn scanner_never_parses_without_its_probe() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn scan_worker() -> &'static str {
+    if cfg!(windows) {
+        env!("CARGO_BIN_EXE_szb-scan-worker")
+    } else {
+        env!("CARGO_BIN_EXE_szb-scan")
+    }
+}
+
 #[test]
 fn scanner_blocks_direct_worker_start() -> anyhow::Result<()> {
-    let result = Command::new(env!("CARGO_BIN_EXE_szb-scan"))
+    let result = Command::new(scan_worker())
         .arg("--worker")
         .env_remove("SZB_SANDBOX_ACTIVE")
         .output()?;
@@ -576,7 +584,7 @@ fn scanner_policy_denies_input_writes_sibling_reads_and_network() -> anyhow::Res
     let (dir, mut opts, _listener) = fixture_setup();
     let input = dir.path().canonicalize()?.join("batch");
     std::fs::create_dir(&input)?;
-    let scanner = Path::new(env!("CARGO_BIN_EXE_szb-scan")).canonicalize()?;
+    let scanner = Path::new(scan_worker()).canonicalize()?;
     let probe = probe_exe().canonicalize()?;
     let mut req = sandbox::scan::request(&probe, &opts, &scanner, std::slice::from_ref(&input))?;
     let fs = req.filesystem.as_ref().unwrap();

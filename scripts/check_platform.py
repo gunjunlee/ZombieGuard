@@ -88,6 +88,8 @@ def check_profiles(base, exe, env, guard, home):
     extra.mkdir(parents=True)
     (extra / "mod.info").write_text("id=Unselected\n")
     shutil.copy2(exe.with_name("szb-scan" + exe.suffix), base)
+    if os.name == "nt":
+        shutil.copy2(exe.with_name("szb-scan-worker.exe"), base)
     shutil.copy2(guard, base / "ZombieBuddy.jar")
     (base / "workshop.json").write_text(json.dumps({
         "local": True, "agent_sha256": hashlib.sha256(guard.read_bytes()).hexdigest()
