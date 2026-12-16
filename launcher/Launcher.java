@@ -179,7 +179,7 @@ public final class Launcher {
             if (server != null) args.add(server);
             if (!profile.named()) for (Path path : selected) {
                 if (!Files.isDirectory(path, NOFOLLOW_LINKS)) throw new IOException("mod directory");
-                args.add(path.toString().replace(File.separatorChar, '/'));
+                args.add(path.toString());
             }
             ProcessBuilder command = new ProcessBuilder(args).redirectErrorStream(true);
             if (!version.isEmpty()) {
