@@ -6,6 +6,8 @@ macOS 26.5.2 (25F84) arm64, M4 Pro, Metal 4, OpenGL 2.1 Metal 90.5, PZ 42.23.0 (
 
 The licensed game returned 0 despite failing to resolve A_requires.lua through a linked directory. After copying the Lua tree, a script-installed rendering fixture recorded 90 frames with Camera and Speed installed together. The comparison run without a script environment had the same font and fluid container log errors. The fixture using getFileWriter produced a High scanner finding. Packaged smoke, rendering, temporary world creation, Continue, selector dependency toggle and persistence passed. Real PZO and Viewpoint installation, licensed Windows and Linux, live multiplayer and Workshop publishing were not tested. The restricted installer does not support arbitrary system shells, engine replacement or general JVM arguments.
 
+Windows 11 ARM64 CI at `7f10b06` passed the installers but the first named JVM exited unsuccessfully without an assertion report. Canonical Lua path validation now runs in the launcher before spawning Java. The test JVM checks the individual path components and bytes and writes a bounded diagnostic on failure.
+
 ## One-command Mac deployment · 2026-12-16
 
 macOS 26.5.2 (25F84) arm64, Apple M4 Pro, Metal 4, PZ 42.23.0 (bda9fe80f6), Steam build 27379912, bundled JVM 25.0.5.1 and Temurin 25.0.5.1. The local `./deploy --check` passed package verification, probe, ready, smoke, rendering, new world and Continue. Python passed 103 tests with zero skipped or aborted. Owner-reviewed contract verification passed for 114 files. Staging validated 12 files for Workshop item 3857007411. The local subscription was absent. No live publication or Apple submission was attempted.

@@ -235,6 +235,13 @@ pub(super) fn activate(
             mods.extend(paths);
         }
         assets(&game.working_dir, &dest, false)?;
+        let lua = dest.join("media/lua");
+        if lua.try_exists()? {
+            ensure!(
+                require_real_dir(&lua, "Lua assets")? == lua,
+                "Lua real path outside game directory"
+            );
+        }
         game.working_dir = dest;
     }
     Ok(())

@@ -8,6 +8,17 @@ import java.nio.file.StandardOpenOption;
 public final class MainScreenState {
     public static void main(String[] args) throws Exception {
         Path cache = Path.of(System.getProperty("user.home"), "Zomboid");
+        try {
+            verify(cache);
+        } catch (Exception | AssertionError failure) {
+            try (var out = new java.io.PrintWriter(Files.newBufferedWriter(cache.resolve("mod_storage/failure.txt")))) {
+                failure.printStackTrace(out);
+            }
+            throw failure;
+        }
+    }
+
+    private static void verify(Path cache) throws Exception {
         Path save = cache.resolve("Saves/Sandbox/내 월드/check.txt");
         Path options = cache.resolve("options.ini");
         Path choice = cache.resolve("mods/default.txt");
@@ -40,9 +51,12 @@ public final class MainScreenState {
                 engine += name;
             }
         }
-        if (!engine.isEmpty() && !Path.of("media/lua/shared/fixture.lua").toRealPath()
-                .startsWith(Path.of(".").toRealPath()))
-            throw new AssertionError("Lua real path outside game directory");
+        if (!engine.isEmpty()) {
+            Path lua = Path.of("media/lua/shared/fixture.lua");
+            for (Path part = lua; part != null; part = part.getParent())
+                if (Files.isSymbolicLink(part)) throw new AssertionError("linked Lua path " + part);
+            if (!Files.readString(lua).equals("-- fixture")) throw new AssertionError("missing Lua asset");
+        }
         if (engine.contains("Camera") != Files.isRegularFile(cache.resolve("mods/ToyCamera/42/mod.info"))
                 || engine.contains("Camera") != Files.readString(choice).contains("mod = ToyCamera,"))
             throw new AssertionError("script mod mismatch");

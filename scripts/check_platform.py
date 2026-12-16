@@ -120,8 +120,10 @@ def check_profiles(base, exe, env, guard, home):
     def play(key, expected, state, engine):
         with subprocess.Popen([base / exe.name, "--profile", key, "play-ui", "4", "auto"],
                               stdin=subprocess.PIPE, env=env) as app:
-            if app.wait(timeout=120):
-                raise AssertionError("named UI profile did not start")
+            if code := app.wait(timeout=120):
+                error = profiles / key / "profile/mod_storage/failure.txt"
+                detail = error.read_text(encoding="utf-8")[:1500] if error.is_file() else "no fixture report"
+                raise AssertionError((engine, code, detail))
         data = profiles / key / "profile"
         assert (data / "Saves/Sandbox/내 월드/check.txt").read_text() == state
         assert (data / "mod_storage/fixture.txt").read_text() == expected
