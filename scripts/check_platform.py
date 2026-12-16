@@ -316,9 +316,11 @@ def check(base, session=False):
         java = root / f"PlugIns/jre-{arch}/Contents/Home/bin/java"
     else:
         work = root
-        natives = root / {"Linux": "linux64", "Windows": "win64"}[system]
+        natives = root if system == "Windows" else root / "linux64"
         java = root / "jre64/bin" / ("java" + suffix)
     natives.mkdir(parents=True)
+    if system == "Windows":
+        (root / "ZGFixture.dll").write_bytes(b"fixture")
     (work / "media").mkdir()
     (work / "projectzomboid.jar").touch()
     (steam / "appmanifest_108600.acf").write_bytes(b'"buildid" "12345"\n')

@@ -120,8 +120,12 @@ fn discover_in(roots: &[PathBuf]) -> Result<GameInstall> {
 }
 
 fn inspect(root: &Path) -> Result<GameInstall> {
+    inspect_layout(root, std::env::consts::OS)
+}
+
+fn inspect_layout(root: &Path, os: &str) -> Result<GameInstall> {
     let root = require_real_dir(root, "game install (set SZB_GAME_DIR)")?;
-    let (java, jar, natives) = match std::env::consts::OS {
+    let (java, jar, natives) = match os {
         "macos" => (
             if cfg!(target_arch = "aarch64") {
                 "PlugIns/jre-aarch64/Contents/Home/bin/java"
@@ -131,7 +135,8 @@ fn inspect(root: &Path) -> Result<GameInstall> {
             "Java/projectzomboid.jar",
             "Java",
         ),
-        "windows" => ("jre64/bin/java.exe", "projectzomboid.jar", "win64"),
+        // Windows ships the DLLs alongside projectzomboid.jar.
+        "windows" => ("jre64/bin/java.exe", "projectzomboid.jar", ""),
         "linux" => ("jre64/bin/java", "projectzomboid.jar", "linux64"),
         _ => bail!("unsupported platform"),
     };
@@ -141,7 +146,7 @@ fn inspect(root: &Path) -> Result<GameInstall> {
     for path in [&java, &main_jar, &native_dir] {
         ensure!(path.starts_with(&root), "game path outside installation");
     }
-    let working_dir = if cfg!(target_os = "macos") {
+    let working_dir = if os == "macos" {
         native_dir.clone()
     } else {
         root.clone()
@@ -196,6 +201,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn windows_dlls_live_next_to_the_game_jar() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp
+            .path()
+            .join("SteamLibrary/steamapps/common/ProjectZomboid");
+        std::fs::create_dir_all(root.join("jre64/bin"))?;
+        std::fs::create_dir(root.join("media"))?;
+        for name in ["jre64/bin/java.exe", "projectzomboid.jar", "Lighting64.dll"] {
+            std::fs::write(root.join(name), "fixture")?;
+        }
+        let game = inspect_layout(&root, "windows")?;
+        assert_eq!(game.native_dir, root.canonicalize()?);
+        assert_eq!(game.working_dir, game.native_dir);
+        assert!(!root.join("win64").exists());
+        Ok(())
+    }
+
+    #[test]
     fn parses_steam_drive_paths() {
         let paths: Vec<_> = vdf_paths(
             r#"
@@ -237,7 +260,7 @@ mod tests {
                 "Java",
                 root.join("Java"),
             ),
-            "windows" => ("jre64/bin/java.exe", "win64", root.clone()),
+            "windows" => ("jre64/bin/java.exe", "", root.clone()),
             _ => ("jre64/bin/java", "linux64", root.clone()),
         };
         fs::create_dir_all(root.join(native))?;

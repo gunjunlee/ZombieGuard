@@ -538,7 +538,11 @@ pub(super) fn activate(
     access.clear();
     access.push(runtime.to_owned());
     access.push(dest.clone());
-    game.native_dir = dest.join(game.native_dir.strip_prefix(&game.working_dir)?);
+    game.native_dir = if game.native_dir == game.working_dir {
+        dest.clone()
+    } else {
+        dest.join(game.native_dir.strip_prefix(&game.working_dir)?)
+    };
     game.working_dir = dest.clone();
     game.main_jar = dest.join("projectzomboid.jar");
     Ok(tmp)

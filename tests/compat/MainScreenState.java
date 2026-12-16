@@ -24,6 +24,11 @@ public final class MainScreenState {
     }
 
     private static void verify(Path cache) throws Exception {
+        if (System.getProperty("os.name").startsWith("Windows")) {
+            Path natives = Path.of(System.getProperty("java.library.path"));
+            if (!Files.isSameFile(natives, Path.of(".")) || !Files.isRegularFile(natives.resolve("ZGFixture.dll")))
+                throw new AssertionError("Windows native search path must follow the active game copy");
+        }
         Path save = cache.resolve("Saves/Sandbox/내 월드/check.txt");
         Path options = cache.resolve("options.ini");
         Path choice = cache.resolve("mods/default.txt");

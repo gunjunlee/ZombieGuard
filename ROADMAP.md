@@ -1,5 +1,9 @@
 # Verification and remaining work
 
+## Windows root DLL layout · 2026-12-16
+
+A Windows x86_64 user confirmed that discovery reached their F: Steam library but stopped at the nonexistent win64 directory. Their DLLs were beside projectzomboid.jar. The Windows client and profile JVM now use the active game root. Windows OS version, game build, JVM and GPU were not reported. A layout regression test passed on macOS 26.5.2 arm64 with no win64 folder. The Windows CI fixture now checks java.library.path against a root-level dummy DLL. Windows x86_64 and ARM64 cross-builds and MSVC Clippy passed. The updated Windows fixture and real Windows launch have not run. Mac tests passed 110 Python, 83 Rust (one ignored helper exercised by its parent), two explicit sandbox JVM cases and 152 contract checks.
+
 ## Steam library discovery · 2026-12-16
 
 A user reported that the extracted Windows x86_64 test app exited without a window with the game on another drive. The old discovery code checked only the default directory. The Windows GUI launcher now reports startup failures in a native dialog. Both Windows PE builds passed import inspection and MSVC Clippy. No Windows desktop, game version, JVM or GPU was available to confirm the user’s exact failure.
