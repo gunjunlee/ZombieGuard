@@ -198,13 +198,14 @@ fn parse_args(args: &[String]) -> Result<(&str, &[String], bool)> {
             ) && plain_inputs() => {}
         "ready" | "discover" | "probe" | "clear-mods" if inputs.is_empty() => {}
         "install-mods" if plain_inputs() => {}
-        "reset-environment" if inputs.is_empty() => {}
+        "reset-environment" | "delete-profile" if inputs.is_empty() => {}
         "copy-profile"
             if inputs.len() >= 2
                 && inputs[1..]
                     .iter()
                     .all(|s| matches!(s.as_str(), "environment" | "settings" | "saves")) => {}
-        "install-script" | "copy-mods" if inputs.len() == 1 && plain_inputs() => {}
+        "rename-profile" | "shell" | "remove-step" | "install-script" | "copy-mods"
+            if inputs.len() == 1 && plain_inputs() => {}
         "run" | "smoke" if !inputs.is_empty() && plain_inputs() => {}
         "test" if inputs.len() == 2 && plain_inputs() => {}
         "play" | "play-smoke" if plain_inputs() => {}
@@ -233,6 +234,10 @@ fn launch(args: &[String]) -> Result<u8> {
             matches!(
                 mode,
                 "install-mods"
+                    | "shell"
+                    | "rename-profile"
+                    | "delete-profile"
+                    | "remove-step"
                     | "install-script"
                     | "copy-profile"
                     | "reset-environment"
@@ -255,13 +260,24 @@ fn launch(args: &[String]) -> Result<u8> {
     }
     if matches!(
         mode,
-        "install-script" | "copy-profile" | "reset-environment"
+        "shell"
+            | "install-script"
+            | "copy-profile"
+            | "reset-environment"
+            | "rename-profile"
+            | "delete-profile"
+            | "remove-step"
     ) {
         ensure!(key.is_some(), "choose a profile first");
         let profile = Profile::open_for(key, false)?;
         match mode {
             "copy-profile" => environment::copy_profile(&profile, inputs)?,
-            "install-script" => environment::install(&profile, Path::new(&inputs[0]))?,
+            "install-script" | "shell" => {
+                environment::install(&profile, Path::new(&inputs[0]), mode == "shell")?
+            }
+            "remove-step" => environment::remove(&profile, inputs[0].parse()?)?,
+            "rename-profile" => profile.rename(&inputs[0])?,
+            "delete-profile" => profile.delete()?,
             _ => environment::reset(&profile)?,
         }
         return Ok(0);
@@ -366,7 +382,6 @@ fn launch(args: &[String]) -> Result<u8> {
         } else {
             (6144, None, inputs)
         };
-        let mut argv = jvm_args(&game, &home, heap)?;
         let mut agent_opts = agent_options(allow_unsigned);
         if stop.is_some() {
             agent_opts.push_str(",launcher_stop");
@@ -378,8 +393,33 @@ fn launch(args: &[String]) -> Result<u8> {
         } else {
             (None, inputs)
         };
-        let mut classpath = vec![PathBuf::from(jvm_path(&game.main_jar)?)];
+        let mut mod_inputs = if packaged { inputs } else { &inputs[1..] };
         let mut profile = None;
+        let mut installed_paths;
+        let mut extras = Vec::new();
+        let _instance = if let Some(id) = key {
+            ensure!(
+                mod_inputs.is_empty(),
+                "unexpected external mods for named profile"
+            );
+            let store = Profile::open_for(Some(id), multiplayer)?;
+            installed_paths = installed::paths(&store)?;
+            let temp = environment::activate(
+                &store,
+                &mut game,
+                &mut extras,
+                &mut installed_paths,
+                &mut access,
+            )?;
+            mod_inputs = &installed_paths;
+            profile = Some(store);
+            Some(temp)
+        } else {
+            None
+        };
+        let mut argv = jvm_args(&game, &home, heap)?;
+        argv.extend(extras);
+        let mut classpath = vec![PathBuf::from(jvm_path(&game.main_jar)?)];
         let mut catalog = catalog::Catalog::new(check_batch);
         let zomboid = home.join("Zomboid");
         let main = if mode == "test" {
@@ -398,25 +438,6 @@ fn launch(args: &[String]) -> Result<u8> {
             ));
             "PatchedSuite"
         } else {
-            let mut mod_inputs = if packaged { inputs } else { &inputs[1..] };
-            let mut installed_paths;
-            if key.is_some() {
-                ensure!(
-                    mod_inputs.is_empty(),
-                    "unexpected external mods for named profile"
-                );
-                let store = Profile::open_for(key, multiplayer)?;
-                installed_paths = installed::paths(&store)?;
-                environment::activate(
-                    &store,
-                    &mut game,
-                    &staging,
-                    &mut argv,
-                    &mut installed_paths,
-                )?;
-                mod_inputs = &installed_paths;
-                profile = Some(store);
-            }
             let mut ids = stage_mods(&staging.join("mods"), mod_inputs, &mut catalog.budget)?;
             fs::create_dir(&zomboid)?;
             if run_mode {
@@ -541,6 +562,8 @@ fn jvm_args(game: &GameInstall, home: &Path, heap: u32) -> Result<Vec<String>> {
     let mut argv = vec![
         jvm_path(&game.java)?,
         "-Djava.awt.headless=true".into(),
+        "-XX:+DisableAttachMechanism".into(),
+        "-XX:-EnableDynamicAgentLoading".into(),
         "--enable-native-access=ALL-UNNAMED".into(),
         "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED".into(),
         "-Dzomboid.steam=0".into(),

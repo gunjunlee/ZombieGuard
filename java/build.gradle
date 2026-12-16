@@ -493,7 +493,10 @@ task unitTest(type: Test) {
     group = 'verification'
 
     useJUnitPlatform()
-    dependsOn testJar
+    dependsOn testJar, shadowJar
+    inputs.file("../doc/ZombieGuard-Modding.md")
+    inputs.file(shadowJar.archiveFile)
+    systemProperty "guide.loader", shadowJar.archiveFile.get().asFile.absolutePath
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath + files(GAME_CLASSPATH)
 }

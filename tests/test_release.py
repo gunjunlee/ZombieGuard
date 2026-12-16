@@ -38,7 +38,7 @@ class ReleaseTests(unittest.TestCase):
         return release.assets([self.archive], "1.2.3", "123", "a" * 64)
 
     def test_only_matching_production_assets(self):
-        self.assertEqual(len(self.assets()), 2)
+        self.assertEqual(len(self.assets()), 3)
         for key, value in [("publishedfileid", 456), ("agent_sha256", "b" * 64)]:
             with patch.dict(self.config, {key: value}):
                 self.make_package()
@@ -70,7 +70,13 @@ class ReleaseTests(unittest.TestCase):
             z.writestr(f"{base}/_CodeSignature/CodeResources", b"signature")
             z.writestr(f"{base}/CodeResources", b"ticket")
         self.checksum()
-        self.assertEqual(len(self.assets()), 2)
+        self.assertEqual(len(self.assets()), 3)
+
+    def test_public_guide_is_required_and_hashed(self):
+        guide = release.ROOT / "doc/ZombieGuard-Modding.md"
+        self.assertEqual(self.assets()[guide], hashlib.sha256(guide.read_bytes()).hexdigest())
+        with patch.object(release.workshop, "read", return_value=b""), self.assertRaises(ValueError):
+            self.assets()
 
     def test_draft_requires_exact_remote_digests(self):
         files = self.assets()
@@ -106,6 +112,9 @@ class ReleaseTests(unittest.TestCase):
             events.append("create" if cmd[0] == "release" else "publish")
             if cmd[0] == "release":
                 self.assertIn("--draft", cmd)
+                guide = release.ROOT / "doc/ZombieGuard-Modding.md"
+                self.assertIn(str(guide), cmd)
+                self.assertIn(f"{files[guide]}  {guide.name}", cmd[cmd.index("--notes") + 1])
                 self.assertIn("github.com/gunjunlee/ZombieGuard-Releases", cmd)
             else:
                 self.assertIn("draft=false", cmd)

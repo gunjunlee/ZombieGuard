@@ -54,6 +54,10 @@ def assets(archives, version, item, agent):
                 raise ValueError(f"Unexpected archive contents: {path.name}")
             if json.loads(z.read(f"{prefix}/workshop.json")) != {"publishedfileid": int(item), "agent_sha256": agent}:
                 raise ValueError(f"Workshop ID or JAR mismatch: {path.name}")
+    guide = ROOT / "doc/ZombieGuard-Modding.md"
+    if not workshop.read(guide.relative_to(ROOT)).strip():
+        raise ValueError("Empty mod developer guide")
+    files[guide] = sha256_file(guide)
     return files
 
 
@@ -101,8 +105,9 @@ def publish(args, files, tag, payload):
             raise ValueError(f"{tag} already exists. Check the draft before using --resume.")
         notes = (f"Steam Workshop https://steamcommunity.com/sharedfiles/filedetails/?id={args.update}\n\n"
                  "앱은 Assets에서 운영체제와 CPU에 맞는 ZIP을 선택하세요.\n"
-                 "Download the ZIP for your OS and CPU under Assets.\n\nSHA-256\n\n" +
-                 "\n".join(f"    {digest}  {path.name}" for path, digest in files.items() if path.suffix == ".zip"))
+                 "Download the ZIP for your OS and CPU under Assets.\n\n"
+                 "모드 개발 가이드 / Mod developer guide · ZombieGuard-Modding.md (한국어 / English)\n\nSHA-256\n\n" +
+                 "\n".join(f"    {digest}  {path.name}" for path, digest in files.items() if path.suffix in {".zip", ".md"}))
         gh("release", "create", tag, "--repo", "github.com/" + REPO, "--draft", "--target", "main",
            "--title", f"ZombieGuard {tag[1:]}", "--notes", notes, *map(str, files))
     release_id = draft(tag, files)

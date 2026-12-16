@@ -88,7 +88,7 @@ final class ModJarInjector {
                 && !name.contains("..") && !name.contains("\\") && !name.startsWith("META-INF/")
                 && !name.startsWith("/") && !name.toLowerCase(java.util.Locale.ROOT).endsWith(".class")).toList();
         if (entries.isEmpty()) return;
-        if (Loader.g_instrumentation == null || parentLoader() != ClassLoader.getSystemClassLoader())
+        if (Loader.getInstrumentation() == null || parentLoader() != ClassLoader.getSystemClassLoader())
             throw new IOException("Cannot expose mod resources in this class loader");
         if (entries.contains(hashes) && ClassLoader.getSystemResource(hashes) != null)
             throw new IOException("Ambiguous native hash list: " + hashes);
@@ -102,7 +102,7 @@ final class ModJarInjector {
             }
         }
         try (var file = new JarFile(path.toFile(), false)) {
-            Loader.g_instrumentation.appendToSystemClassLoaderSearch(file);
+            Loader.getInstrumentation().appendToSystemClassLoaderSearch(file);
         }
     }
 

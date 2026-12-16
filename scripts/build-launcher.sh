@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 if [ "${1:-}" = --test ]; then
   : "${PZ_CLASSPATH:?Set PZ_CLASSPATH to the installed projectzomboid.jar}"
   bash scripts/verify-security-tests.sh
-  java/gradlew -p java --no-daemon shadowJar
+  java/gradlew -p java --no-daemon unitTest --tests me.zed_0xff.zombie_buddy.ModdingGuideTest
   SZB_TEST_DESKTOP=1 bash scripts/ci-java.sh
   python3 scripts/prepare_workshop.py
 fi

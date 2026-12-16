@@ -1,5 +1,37 @@
 # Verification and remaining work
 
+## Private game installations and native shell · 2026-12-16
+
+Based on `4b14959`. macOS 26.5.2 (25F84), arm64 Apple M4 Pro, Metal 4, OpenGL 2.1 Metal 90.5, PZ 42.23.0 (bda9fe80f6), Steam 27379912, bundled JVM and Temurin 25.0.5.1. The local test ZIP passed probe, ready, smoke, rendering, fresh world, Continue and all three selector sessions. A two-step Bash recipe installed and checked a disposable rendering mod in a private profile. With Camera and Speed added, game logs showed the renderer and Camera loading. The driver recorded 90 frames in profile storage. As in the comparison run, the log contained six font errors and two fluid container errors. The getFileWriter fixture triggered a High scanner finding. No user saves or approvals were used.
+
+Python passed 103 tests. Rust passed 79 and one ignored UDP helper ran via its parent. Both sandbox JVM tests ran explicitly. Java passed 262 with 8 aborted, 0 skipped and 0 failed. ZBSpec passed 3/3. Desktop, JNI, Metal, 13 probe checks, 144 contract hashes and both Windows MSVC Clippy targets passed. The first synthetic run froze an instance before rejecting external mods. Input validation now precedes instance creation. Tests cover a changed original, shell file replacement and deletion, denied host reads, recipe mismatch, rollback, independent copies, per-step removal and active profile deletion refusal.
+
+Windows CMD and Linux Bash remain unverified on native runners for this change. The local Debian container denied user namespace creation. Live Steam controls, multiplayer, disk exhaustion and distribution signing were not exercised. Full copies need substantial disk space, and the bundled runtime remains trusted and shared.
+
+### Java patch policy and release guide · 2026-12-16
+
+On the Mac and licensed game build above, a temporary development build allowed Python in the installer sandbox and staged the exact PZO 4.7.3 engine JAR for an explicitly authorized offline profile. The original GUI installer failed. The CLI could run Python but could not discover the game in the disposable layout. Loading the engine directly registered its transformer, applied patches and bound the Lua bridge. LuaJavaInvoker had loaded earlier, so FastJavaCalls stood down. No native companion was installed. The game reached boot and stopped on request. The test did not measure performance. The temporary profile and experimental binaries were removed. Neither Python integration nor extra Java agents ship.
+
+The final loader restricts external patches to exact game targets, denies direct access to the instrumentation handle and disables experimental dynamic watches. Cross-mod patches, including Real Limbs targeting Viewpoint, are outside this policy. Historical results below predate it. The initial namespace filter rejected ten of Viewpoint's game library targets. After limiting exceptions to ten exact class and method pairs in the licensed game JAR, offline validation accepted all 160 declarations from Viewpoint 0.1.7.1. No mod classes were defined in that check. Viewpoint initialization, fresh-world behavior and camera transitions remain unverified for this build.
+
+The local deployment check now compiles the bilingual guide example against the built loader, parses its mod.info and validates the transformed JAR without running it. It found one patch. A second test verified all ten documented game library hooks against the allowlist. No sample mod execution was approved. A mocked release verified the guide file and digest. No publication took place.
+
+Python passed 104 tests. Rust passed 79, with one ignored helper exercised by its parent. Both sandbox JVM integrations passed. Java passed 266 with 8 explicitly aborted (five member handle, two type alias and one constructor delegation tests), 0 skipped and 0 failed. ZBSpec passed 3/3. All 13 isolation checks and 149 security hashes passed, as did desktop, JNI, Metal GPU output, window visibility and Windows MSVC Clippy on x86_64 and arm64. The packaged Mac build passed probe, ready, smoke, 90-frame rendering, new world, Continue and all three selector sessions (136 entries, dependency enable, disable and restart persistence). Windows and Linux gameplay remain untested.
+
+### PZO installation · 2026-12-16
+
+On the same Mac and local build, a disposable named profile imported [PZO 4.7.3](https://steamcommunity.com/sharedfiles/filedetails/?id=3787481250) with `install-mods`. All 371 files matched the Workshop item. The scanner reported seven findings across 254 targets, up to High.
+
+The [4.7.3 release](https://github.com/prop11/PZO-Launcher/releases/tag/V4.7.3) macOS/Linux ZIP matched SHA-256 `f90f98c4d81950e8995158dc409ee673ac020b315d3d10e5101f07fe133ef64a`. The embedded engine JAR and universal Mac library matched the individual asset digests. In the packaged install shell, the unmodified `pzo_optimizer.command` found its sibling `pzo_optimizer.sh`. Line 17 failed with `/usr/bin/python3: Operation not permitted` (exit 1). No installation step was committed. Steam Info.plist and game JAR hashes and all profile mod files remained unchanged. No Java engine or native acceleration was installed or benchmarked. Windows and Linux installers were not run.
+
+Two controlled starts logged `loading MPOptimizer`. The first capture ended during translation loading. The second reached game boot with six font errors, two fluid container errors and vanilla Lua require warnings. No PZO initialization success marker was observed. Both sessions were stopped via launcher input. No fresh world or F10 dashboard check was performed in this run.
+
+### Viewpoint installation · 2026-12-16
+
+On the Mac and packaged build above, a disposable named profile imported [Viewpoint 0.1.7.1](https://steamcommunity.com/sharedfiles/filedetails/?id=3809306528) with `install-mods`. The Workshop item contained no shell installer. All 50 files matched the source byte for byte. The scanner reported 2,926 findings across 46 targets, up to High. ViewpointCompat verified the pinned JAR hash and publisher signature and remapped 161 of 6,304 classes without loading the mod.
+
+The separate [MooGL manual installer](https://github.com/awkay/project-zomboid-viewpoint-macos/blob/a86d9886626d8b5198a9bb3ede70187bfb4ae3c7/install.sh#L31) (SHA-256 `3c3a67849515d590880cb1d1da54599f08523ab7d6f3c3b592c67e342396ce4c`) ran unchanged as a standalone script via `shell`. The sandbox denied /usr/bin/uname at line 31. Bash exited 1 before source checkout or game discovery. The frozen instance remained, with no installation step committed. Viewpoint still matched and the Steam Info.plist hash was unchanged. No execution approvals were granted. MooGL Workshop preload, both Java entry points, fresh world and visible camera transitions were untested in this run.
+
 ## Profile installer and selective copies · 2026-12-16
 
 macOS 26.5.2 (25F84) arm64, M4 Pro, Metal 4, OpenGL 2.1 Metal 90.5, PZ 42.23.0 (bda9fe80f6), Steam 27379912, bundled JVM and Temurin 25.0.5.1. Local checks passed 103 Python and 79 Rust tests with zero failures. One ignored UDP helper ran through its parent. Both sandbox JVM checks ran explicitly. Java passed 262 with 8 aborted, 0 skipped and 0 failed. ZBSpec passed 3/3. Probe, JNI, Metal, desktop, Windows x64 and ARM64 cross-checks passed. The sandbox JVM session tested three composable installers and ten rejection cases, including rollback and independent saves. All fixtures are synthetic.

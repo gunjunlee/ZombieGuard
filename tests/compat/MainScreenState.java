@@ -51,6 +51,15 @@ public final class MainScreenState {
                 engine += name;
             }
         }
+        if (Files.exists(Path.of("shell.txt"))) {
+            if (!Files.readString(Path.of("done.txt")).strip().equals("done")
+                    || !Files.readString(Path.of("media/settings.txt")).strip().equals("private")
+                    || Files.exists(Path.of("media/remove.txt"))
+                    || !Files.readString(Path.of("shell.txt")).strip().equals("shell"))
+                throw new AssertionError("private shell installation");
+            engine += "Shell";
+        } else if (!engine.isEmpty() && !Files.readString(Path.of("media/settings.txt")).equals("original"))
+            throw new AssertionError("profile changed with Steam source");
         if (!engine.isEmpty()) {
             Path lua = Path.of("media/lua/shared/fixture.lua");
             for (Path part = lua; part != null; part = part.getParent())

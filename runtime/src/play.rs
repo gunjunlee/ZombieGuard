@@ -42,7 +42,7 @@ fn directory(path: &Path) -> Result<PathBuf> {
     require_real_dir(path, "ZombieGuard profile")
 }
 
-fn check_links(file: &File) -> Result<()> {
+pub fn check_links(file: &File) -> Result<()> {
     #[cfg(unix)]
     let links = {
         use std::os::unix::fs::MetadataExt;
@@ -192,6 +192,40 @@ impl Profile {
             _lock: lock,
             writable,
         })
+    }
+
+    pub fn rename(&self, name: &str) -> Result<()> {
+        ensure!(
+            self.base() != self.storage
+                && !name.trim().is_empty()
+                && name.chars().count() <= 32
+                && !name.chars().any(|c| c.is_control() || "/\\".contains(c)),
+            "invalid profile name"
+        );
+        let path = self.base().join("name.txt");
+        open_regular(&path)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(self.base())?;
+        tmp.write_all(name.as_bytes())?;
+        tmp.persist(path)?;
+        Ok(())
+    }
+
+    pub fn delete(&self) -> Result<()> {
+        ensure!(self.base() != self.storage, "cannot delete default profile");
+        open_regular(&self.base().join("name.txt"))?;
+        let active = self.storage.join("active-profile");
+        if active.try_exists()? {
+            let mut id = String::new();
+            open_regular(&active)?.take(33).read_to_string(&mut id)?;
+            ensure!(
+                self.sibling(&id)? != self.base(),
+                "switch profiles before deleting"
+            );
+        }
+        let tmp = tempfile::tempdir_in(&self.storage)?;
+        fs::rename(self.base(), tmp.path().join("deleted"))?;
+        tmp.close()?;
+        Ok(())
     }
 
     pub fn copy_data(&self, source: &Path, settings: bool, saves: bool) -> Result<()> {
