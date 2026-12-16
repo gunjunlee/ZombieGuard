@@ -1,5 +1,6 @@
 package me.zed_0xff.zombie_buddy;
 
+import java.io.IOException;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -10,7 +11,11 @@ import java.util.Map;
 import java.util.Set;
 
 import me.zed_0xff.zombie_buddy.annotations.Patch;
+import me.zed_0xff.zombie_buddy.transformers.AnnElements;
 import me.zed_0xff.zombie_buddy.transformers.TransformedJar;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.ClassNode;
 import net.bytebuddy.agent.builder.AgentBuilder;
 import net.bytebuddy.asm.Advice;
 import net.bytebuddy.description.method.MethodDescription;
@@ -28,6 +33,54 @@ import net.bytebuddy.matcher.ElementMatchers;
 public final class PatchEngine {
 
     private PatchEngine() {}
+
+    static final Set<String> GAME_HOOKS = Set.of(
+            "org.lwjglx.input.Keyboard.isKeyDown",
+            "org.lwjglx.opengl.Display.updateMouseCursor", "org.lwjglx.opengl.Display.update",
+            "org.lwjglx.opengl.Display.imguiEndFrame", "fmod.fmod.FMODManager.tick",
+            "fmod.fmod.FMODManager.loadSound", "fmod.fmod.FMODSoundEmitter.tick",
+            "fmod.fmod.SoundListener.tick", "se.krka.kahlua.integration.LuaCaller.protectedCallVoid",
+            "se.krka.kahlua.j2se.KahluaTableImpl.rawget");
+    private static final String GAME_JAR = jarLocation("zombie.GameWindow");
+    private static final boolean TEST_SUITE = ClassLoader.getSystemResource("PatchedSuite.class") != null;
+
+    // Look up bytes without loading the target before its first transformation.
+    private static String jarLocation(String type) {
+        String path = type.replace('.', '/') + ".class";
+        var url = ClassLoader.getSystemResource(path);
+        if (url == null) return null;
+        String location = url.toExternalForm();
+        if (!location.startsWith("jar:file:") || !location.endsWith("!/" + path)) return null;
+        return location.substring(4, location.length() - path.length() - 2);
+    }
+
+    static boolean allowedTarget(String type, String method) {
+        if (!type.matches("[A-Za-z_$][A-Za-z0-9_$]*(?:[.][A-Za-z_$][A-Za-z0-9_$]*)+")
+                || !(method.equals("<init>") || method.matches("[A-Za-z_$][A-Za-z0-9_$]*"))) return false;
+        if (TEST_SUITE && type.startsWith("testjar.")) return true;
+        return (type.startsWith("zombie.") || GAME_HOOKS.contains(type + "." + method))
+                && GAME_JAR != null && GAME_JAR.equals(jarLocation(type));
+    }
+
+    // Read transformed annotations without defining classes or calling the mod.
+    static void validateMod(TransformedJar jar) throws IOException {
+        for (String name : jar.classes().keySet()) {
+            if (name.startsWith("me.zed_0xff.zombie_buddy.")
+                    && !(TEST_SUITE && name.startsWith("me.zed_0xff.zombie_buddy.testpatches.")))
+                throw new IOException("Reserved loader package");
+        }
+        for (String name : jar.patches()) {
+            var metadata = new ClassNode();
+            new ClassReader(jar.classes().get(name)).accept(metadata, ClassReader.SKIP_CODE);
+            if (metadata.visibleAnnotations == null) throw new IOException("Missing patch annotation");
+            var patch = metadata.visibleAnnotations.stream().filter(a -> a.desc.equals(Type.getDescriptor(Patch.class)))
+                    .findFirst().orElseThrow(() -> new IOException("Missing patch annotation"));
+            var fields = AnnElements.fromValues(patch.values);
+            if (!(fields.get("className") instanceof String type) || !(fields.get("methodName") instanceof String method)
+                    || !allowedTarget(type, method))
+                throw new IOException("Unsupported patch target in " + name);
+        }
+    }
 
     private static record PatchTarget(String className, String methodName) {}
 
@@ -141,6 +194,8 @@ public final class PatchEngine {
      * @param transformedJar transformed mod jar contents (required for MethodDelegation into foreign class loaders)
      */
     public static void applyPatches(List<String> patchClassNames, ClassLoader modLoader, TransformedJar transformedJar) {
+        if (StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass() != Loader.class)
+            throw new SecurityException("Patches must be registered through the loader");
         List<Class<?>> patches = new ArrayList<>();
         for (String patchClassName : patchClassNames) {
             try {
@@ -163,14 +218,10 @@ public final class PatchEngine {
         for (Class<?> patch : patches) {
             Patch ann = patch.getAnnotation(Patch.class);
             if (ann == null) continue;
-            if (ann.className().startsWith("me.zed_0xff.")) continue; // refuse to patch our own classes
-
-            // if (ann.className().equals("zombie.Lua.LuaManager$Exposer") && ann.methodName().equals("exposeAll") && !ann.IKnowWhatIAmDoing()) {
-                // Logger.error("XXX");
-                // Logger.error("XXX don't patch Exposer.exposeAll, use @Exposer.LuaClass annotation!");
-                // Logger.error("XXX");
-                // continue;
-            // }
+            if (!allowedTarget(ann.className(), ann.methodName()) && !Loader.isBundledPatch(transformedJar, patch)) {
+                Logger.error("Unsupported patch target in " + patch.getName());
+                return;
+            }
 
             PatchTarget target = new PatchTarget(ann.className(), ann.methodName());
 
@@ -192,7 +243,7 @@ public final class PatchEngine {
         // Check which target classes are already loaded (use the JVM's Class instance, not Class.forName)
         Set<String> loadedClasses = new HashSet<>();
         Map<String, Class<?>> loadedClassByName = new HashMap<>();
-        for (Class<?> c : Loader.g_instrumentation.getAllLoadedClasses()) {
+        for (Class<?> c : Loader.getInstrumentation().getAllLoadedClasses()) {
             String className = c.getName();
             if (targetClasses.contains(className)) {
                 loadedClasses.add(className);
@@ -285,6 +336,13 @@ public final class PatchEngine {
                         ClassLoader cl,
                         net.bytebuddy.utility.JavaModule mo,
                         java.security.ProtectionDomain pd) {
+                    if (!(TEST_SUITE && className.startsWith("testjar."))
+                            && (cl != ClassLoader.getSystemClassLoader() || pd == null || pd.getCodeSource() == null
+                            || pd.getCodeSource().getLocation() == null || GAME_JAR == null
+                            || !GAME_JAR.equals(pd.getCodeSource().getLocation().toExternalForm()))) {
+                        Logger.error("Rejected patch outside the game JAR: " + className);
+                        return bl;
+                    }
                     if (cl != null && cl != modLoader && modLoader != ZombieBuddy.class.getClassLoader()) {
                         ModJarInjector.exposePatchesInClassLoader(transformedJar, cl);
                     }
@@ -389,13 +447,13 @@ public final class PatchEngine {
             };
 
             if (firstLoadBuilder != null && patchOnFirstLoad.contains(className)) {
-                firstLoadBuilder = firstLoadBuilder.type(SyntaxSugar.typeMatcher(className)).transform(patchTransform);
+                firstLoadBuilder = firstLoadBuilder.type(ElementMatchers.named(className)).transform(patchTransform);
             }
             if (deferredRetransformBuilder != null && patchOnFirstLoad.contains(className)) {
-                deferredRetransformBuilder = deferredRetransformBuilder.type(SyntaxSugar.typeMatcher(className)).transform(patchTransform);
+                deferredRetransformBuilder = deferredRetransformBuilder.type(ElementMatchers.named(className)).transform(patchTransform);
             }
             if (loadedBuilder != null && loadedClasses.contains(className)) {
-                loadedBuilder = loadedBuilder.type(SyntaxSugar.typeMatcher(className)).transform(patchTransform);
+                loadedBuilder = loadedBuilder.type(ElementMatchers.named(className)).transform(patchTransform);
             }
         }
 
@@ -404,7 +462,7 @@ public final class PatchEngine {
 
         // Phase 1: not-yet-loaded targets — no disableClassFormatChanges (Advice may add helper methods on first define).
         if (firstLoadBuilder != null) {
-            firstLoadBuilder.installOn(Loader.g_instrumentation);
+            firstLoadBuilder.installOn(Loader.getInstrumentation());
         }
 
         // Deferred targets that loaded between scan and phase-1 installOn need phase-2 retransform (with disable).
@@ -423,10 +481,10 @@ public final class PatchEngine {
         // Phase 2: already-loaded targets — disableClassFormatChanges restricts Advice to method-body changes only.
         if (needsRetransformPhase || !slipInLoaded.isEmpty()) {
             if (loadedBuilder != null) {
-                loadedBuilder.installOn(Loader.g_instrumentation);
+                loadedBuilder.installOn(Loader.getInstrumentation());
             }
             if (deferredRetransformBuilder != null && !slipInLoaded.isEmpty()) {
-                deferredRetransformBuilder.installOn(Loader.g_instrumentation);
+                deferredRetransformBuilder.installOn(Loader.getInstrumentation());
             }
             // installOn with RETRANSFORMATION already retransforms matching loaded types; explicit retransformClasses was redundant.
         }
@@ -480,7 +538,7 @@ public final class PatchEngine {
             return cls;
         }
 
-        for (Class<?> c : Loader.g_instrumentation.getAllLoadedClasses()) {
+        for (Class<?> c : Loader.getInstrumentation().getAllLoadedClasses()) {
             if (name.equals(c.getName())) {
                 return c;
             }

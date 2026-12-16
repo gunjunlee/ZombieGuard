@@ -30,24 +30,36 @@
 
 1. 홈 화면에서 **실행** 위의 프로필 이름을 누르세요. **새로 만들기**를 누르고 이름을 입력한 뒤 **가져오지 않음**으로 만들면 빈 프로필로 전환됩니다. 기존 세이브와 설정은 **기본**에 그대로 남습니다.
 2. 런처의 **모드**에서 필요한 모드와 의존성을 모두 선택하고 **적용**을 누르세요. **+ 폴더 추가**로 `mod.info`가 있는 로컬 모드도 설치할 수 있습니다. 선택한 사본만 게임에 전달합니다. 새 프로필에서 구독 목록 전체를 자동으로 불러오지 않습니다.
-3. **가져올 프로필**에서 원본을 선택하면 설치된 모드, 게임 버전과 메모리, 설치 셸 환경, 게임과 모드 설정, 세이브를 선택할 수 있습니다. 기본 프로필에서는 런처에 고정한 모드만 복사합니다. 세이브는 직접 체크해야 복사되며 이후 따로 저장됩니다. 서명 없는 모드 허용, 실행 승인과 Steam 바로 실행은 복사하지 않습니다.
+3. **가져올 프로필**에서 원본을 선택하면 설치된 모드, 게임 버전과 메모리, 게임 사본과 설치 셸 환경, 게임과 모드 설정, 세이브를 선택할 수 있습니다. 기본 프로필에서는 런처에 고정한 모드만 복사합니다. 세이브는 직접 체크해야 복사되며 이후 따로 저장됩니다. 서명 없는 모드 허용, 실행 승인과 Steam 바로 실행은 복사하지 않습니다.
 4. 기존 프로필로 돌아갈 때는 목록에서 **프로필 전환**을 누르세요. Steam에서도 마지막으로 선택한 프로필을 사용합니다. 게임이 실행 중이면 종료 후 전환하세요.
 
-프로필마다 모드 파일을 복사하므로 추가 저장 공간이 필요합니다. 원본 변경이나 구독 해제는 사본에 반영되지 않습니다. 업데이트할 때는 해당 모드를 선택 해제해 **적용**한 뒤 다시 설치하세요. **모두 제거**는 현재 프로필의 설치 목록만 비웁니다. 설치 시 검사가 실패하면 이전 목록이 유지됩니다. 스크립트로 설치한 항목은 **셸 초기화**로 따로 지웁니다.
+프로필마다 모드 파일을 복사하므로 추가 저장 공간이 필요합니다. 원본 변경이나 구독 해제는 사본에 반영되지 않습니다. 업데이트할 때는 해당 모드를 선택 해제해 **적용**한 뒤 다시 설치하세요. **모두 제거**는 현재 프로필의 설치 목록만 비웁니다. 설치 시 검사가 실패하면 이전 목록이 유지됩니다. **이름 변경**은 목록에서, **삭제**는 다른 프로필로 전환한 뒤 사용할 수 있습니다. 삭제하면 해당 프로필의 백업과 월드도 영구 삭제됩니다.
 
 ### 설치 셸
 
-새로 만든 프로필에서 **모드 → 설치 셸**을 열고 모드 전용 폴더 안의 `.sh`, `.command`, `.bat`, `.cmd`를 고르세요. 상위 폴더 전체가 임시 작업 공간으로 복사되므로 다운로드 폴더에 파일을 바로 두지 마세요. 다른 설치를 추가하면 이 프로필 안에서만 합쳐집니다. 설치 환경을 가져오면 원본의 게임 버전도 함께 선택됩니다. 게임 JAR가 바뀌면 원래 버전으로 돌아가거나 셸을 초기화하고 다시 설치하세요.
+이름이 있는 프로필에서 처음 설치 셸을 사용하거나 게임을 시작하면 Steam 게임의 미디어, 게임 JAR, 네이티브 라이브러리 등 필요한 파일을 따로 복사합니다. Steam 원본에 직접 설치해 둔 파일도 포함될 수 있으므로 깨끗한 설치에서 시작하세요. 프로필마다 게임 데이터 한 벌, 실제 셸 실행 중에는 임시 사본 한 벌만큼 공간을 준비하세요. 기본 프로필은 기존 방식대로 동작합니다.
 
-지원하는 명령은 폴더 생성, 패키지 파일 복사, 한 줄 쓰기입니다. 일반 셸의 조건문, 다운로드, 외부 프로그램, 임의 JVM 인자, 게임 파일 교체는 지원하지 않습니다. 지원하지 않는 명령에서 설치가 취소됩니다. PZO와 Viewpoint 원본 설치기는 호환성을 확인하지 않았습니다.
+ZIP을 받았다면 빈 폴더에 해당 모드만 압축 해제하세요. 예를 들어 `다운로드/ExampleMod/`에 풀었다면 그 안의 스크립트를 선택하세요. 다운로드 폴더에 스크립트를 바로 두면 다른 다운로드 파일까지 설치기에 노출될 수 있습니다.
 
-```sh
-mkdir -p mods/ToyCamera/42
-cp "$MOD_DIR/mod.info" "$GAME_DIR/mods/ToyCamera/42/mod.info"
-echo -Dzg.mod.camera=enabled >> zombieguard.args
+**모드 → 설치 셸**에서 다음 중 하나를 고르세요.
+
+- **제한 모드**는 mkdir, cp/copy, echo 등 간단한 명령만 처리합니다.
+- **스크립트 또는 설치 순서 파일 실행**은 Mac과 Linux에서 Bash(`.sh`, `.command`), Windows에서 CMD(`.bat`, `.cmd`)를 사용합니다. Windows 스크립트 파일명에는 영문과 숫자, 점, 밑줄, 하이픈만 쓰세요. **선택한 파일이 들어 있는 폴더 전체**를 복사하므로 개인 파일이 없는 모드 전용 폴더에서 선택하세요.
+- **명령 직접 입력**은 여러 줄을 한 번에 실행합니다. 표준 입력을 기다리는 대화형 프로그램은 지원하지 않습니다. 조회 명령만 실행하면 설치 기록을 만들지 않습니다.
+- **설치 내역 및 개별 제거**에서 순서와 파일명, 스크립트 해시 앞부분을 확인하세요. 해당 단계의 파일 변경을 제외하며 이후 단계에서 같은 파일을 다시 쓴 경우 그 결과가 남습니다. 의존하는 모드가 있으면 나중에 설치한 모드부터 제거하세요.
+- **게임 사본 초기화**는 셸 설치와 사본을 지웁니다. 일반 설치 모드와 세이브는 유지됩니다. 다음 실행에서 다시 복사합니다. 게임 JAR가 바뀌면 원래 버전으로 돌아가거나 초기화 후 설치하세요. 이전 런처에서 만든 셸 환경은 개별 삭제할 수 없습니다.
+
+셸은 게임 사본에서 시작합니다. `GAME_DIR`은 일회용 게임 폴더, `MOD_DIR`은 읽기 전용 설치 패키지입니다. 게임 데이터와 설정 파일을 바꿀 수 있습니다. 기본 실행 파일, 게임 JAR 및 네이티브 라이브러리 교체, 네트워크 다운로드는 지원하지 않습니다. 파일을 `mods/이름/42`에 넣으면 일반 모드와 함께 검사합니다. 설정은 `zombieguard.args`에 `-Dzg.mod.`로 시작하는 속성을 추가하세요. 게임이 원래 읽지 않는 설정 파일이나 Steam 실행 옵션을 수정해도 JVM 실행 인자는 바뀌지 않습니다.
+
+여러 스크립트를 하나로 설치하려면 같은 폴더에 아래와 같은 `Zombiefile.zg`를 작성해 선택하세요.
+
+```text
+FROM game
+RUN setup.sh
+RUN verify.sh
 ```
 
-`mods` 아래의 모드는 일반 모드와 함께 검사합니다. 실행 옵션은 `-Dzg.mod.`로 시작하는 속성만 허용됩니다. [테스트용 설치 폴더](../tests/toys/Camera)를 예제로 참고하세요.
+`game` 대신 `projectzomboid.jar`의 SHA-256을 적으면 다른 버전에서 설치가 거부됩니다. Windows에서는 `.cmd` 또는 `.bat`를 사용하세요. 각 줄은 같은 작업 폴더에서 새 셸로 실행되므로 변수는 공유하지 않습니다. 최대 32개이며 한 단계가 실패하면 모두 취소됩니다. Bash는 `-e`를 사용합니다. CMD 스크립트는 오류가 나면 명시적으로 `exit /b 1` 등으로 종료하세요. OS별로 사용 가능한 도구가 다르며 Python 설치기와 별도 Java 에이전트는 지원하지 않습니다. PZO 4.7.3의 창작마당 모드를 설치해도 별도 최적화 엔진은 적용되지 않습니다. Mac에서는 Viewpoint용 MooGL 수동 설치기도 기기 확인 단계에서 차단됩니다.
 
 ## 기본 프로필에서 모드 선택하기
 
@@ -129,7 +141,11 @@ Click the profile name above **Play**, choose **Create** and enter a new name. I
 
 Use **Copy from** and check the installed mods, game version and memory, installer environment, game and mod settings or saves you want. Default supplies only launcher-pinned mods. Saves are opt-in and independent. Unsigned mod permission, execution approvals and Steam auto-start stay off. **Switch profile** changes the active profile for both the app and Steam. Quit the game first.
 
-In a named profile, use **Mods → Install script** on a dedicated mod folder. The whole folder is staged. The restricted interpreter reads `.sh`, `.command`, `.bat` and `.cmd` files. It supports mkdir, cp/copy from the package, and echo with redirection. Use [Camera](../tests/toys/Camera) or [Speed](../tests/toys/Speed) as examples. Only `-Dzg.mod.` properties can be set through `zombieguard.args`. Unsupported commands, external processes, downloads and replacement of base game files are blocked. Original PZO and Viewpoint installers are unverified. Use **Reset scripts** to remove all script additions separately. If the game JAR changes, switch back or reset and reinstall.
+Rename profiles from the list. Switch away before deleting one. Deleting a profile permanently removes its worlds and backups. Named profiles copy game data on first play or installation. Start with a clean game. Allow room for one copy per profile and an extra temporary copy while running a native shell. The trusted bundled JVM stays shared. If the game JAR changes, switch back or reset and reinstall.
+
+Open **Mods → Install shell**. Restricted mode handles mkdir, cp/copy and echo. Explicit script mode runs Bash on Mac/Linux or CMD on Windows. Extract each ZIP into its own empty folder, such as `Downloads/ExampleMod/`. Select the script inside it. A script placed directly in Downloads could read unrelated files there. Its entire contents become the read-only `MOD_DIR`. The working directory is a disposable `GAME_DIR`. Use **Enter commands** for a one-shot multiline session. No interactive input or downloads. Changes to game assets are supported. Keep the JVM, game JAR and native libraries intact. Only append `-Dzg.mod.*` properties to `zombieguard.args`. Mods under `mods/<name>/42` receive normal checks. Python installers and additional Java agents are unsupported. Installing the Workshop component of PZO 4.7.3 does not activate its separate optimization engine. On Mac the manual MooGL installer for Viewpoint stops at the architecture check.
+
+Select a `.zg` recipe starting with `FROM game` or `FROM <game JAR SHA-256>`, then up to 32 lines such as `RUN setup.sh` and `RUN verify.sh`. Scripts must be siblings of the recipe. Use `.sh` or `.command` on Unix and `.bat` or `.cmd` on Windows. Windows filenames accept ASCII letters, digits, dots, underscores and hyphens. Steps share files and run in separate shells. Bash uses `-e`. Return a nonzero exit code on failure in CMD. Failure discards the whole recipe. **Installation history and removal** removes one set of changes. Later writes to the same files remain. Remove dependent scripts first. **Reset game copy** clears all script changes including legacy installations and rebuilds on next launch. Regular mods and saves stay.
 
 ### Default profile
 

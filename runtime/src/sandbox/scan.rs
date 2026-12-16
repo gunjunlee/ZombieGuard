@@ -17,6 +17,7 @@ mod installer;
 #[derive(Serialize, Deserialize)]
 enum Job {
     Install(String),
+    Shell(String),
     Batch(PathBuf),
     Report(Vec<PathBuf>),
 }
@@ -69,7 +70,7 @@ pub fn request(
     scanner: &Path,
     inputs: &[PathBuf],
 ) -> Result<v1::ContainerRequest> {
-    build_request(probe, opts, None, Some((scanner, inputs)))
+    build_request(probe, opts, None, Some((scanner, inputs)), false)
 }
 
 fn run(job: &Job, limit: u64) -> Result<Vec<u8>> {
@@ -86,14 +87,28 @@ pub fn install(workspace: &super::Workspace, script: String) -> Result<()> {
     Ok(())
 }
 
+pub fn shell(workspace: &mut super::Workspace, script: String) -> Result<()> {
+    // cmd.exe is the workload here. Retain a denied executable control for this policy.
+    #[cfg(windows)]
+    {
+        let system = std::env::var("SystemRoot")?;
+        workspace.opts.exec_target = Some(require_regular_file(
+            &Path::new(&system).join("System32/reg.exe"),
+            "shell control",
+        )?);
+    }
+    run_in(workspace, &Job::Shell(script), 0)?;
+    Ok(())
+}
+
 fn run_in(workspace: &super::Workspace, job: &Job, limit: u64) -> Result<Vec<u8>> {
     let inputs = match job {
-        Job::Install(_) => &[][..],
+        Job::Shell(_) | Job::Install(_) => &[][..],
         Job::Batch(dir) => std::slice::from_ref(dir),
         Job::Report(paths) => paths.as_slice(),
     };
     ensure!(
-        matches!(job, Job::Install(_)) || !inputs.is_empty(),
+        matches!(job, Job::Install(_) | Job::Shell(_)) || !inputs.is_empty(),
         "usage: szb-scan PATH..."
     );
     let exe = std::env::current_exe()?;
@@ -114,7 +129,8 @@ fn run_in(workspace: &super::Workspace, job: &Job, limit: u64) -> Result<Vec<u8>
         opts.root.join("readonly/job.json"),
         serde_json::to_vec(job)?,
     )?;
-    let request = request(&probe, opts, &scanner, inputs)?;
+    let shell = matches!(job, Job::Shell(_));
+    let request = build_request(&probe, opts, None, Some((&scanner, inputs)), shell)?;
     let request = verified_command(request, &[utf8(&scanner)?, "--worker".into()], Some(75_000))?;
     let mut child = v1::spawn(request, Default::default())?;
     if !child.warnings().is_empty() {
@@ -126,14 +142,37 @@ fn run_in(workspace: &super::Workspace, job: &Job, limit: u64) -> Result<Vec<u8>
         .take_stdin()
         .context("no scanner control pipe")?
         .write_all(&[1])?;
-    let stdout = child.take_stdout().context("no scanner output")?;
+    let mut stdout = child.take_stdout().context("no scanner output")?;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut data = Vec::new();
-        let result = stdout.take(limit + 1).read_to_end(&mut data);
+        let result = if shell {
+            let result = stdout.by_ref().take(8192).read_to_end(&mut data);
+            let _ = std::io::copy(&mut stdout, &mut std::io::sink());
+            result
+        } else {
+            stdout.take(limit + 1).read_to_end(&mut data)
+        };
         let _ = tx.send(result.map(|_| data));
     });
     let outcome = child.wait()?;
+    if shell {
+        ensure!(child.warnings().is_empty(), "shell isolation warnings");
+        drop(child);
+        let data = rx.recv_timeout(Duration::from_secs(5))??;
+        let log: String = String::from_utf8_lossy(&data)
+            .chars()
+            .filter(|c| !c.is_control() || *c == '\n')
+            .collect();
+        if !log.is_empty() {
+            eprintln!("Shell output\n{log}");
+        }
+        ensure!(
+            matches!(outcome, WaitResult::Exited(0)),
+            "shell installation failed: {outcome:?}"
+        );
+        return Ok(Vec::new());
+    }
     ensure!(
         child.warnings().is_empty() && matches!(outcome, WaitResult::Exited(0)),
         "mod scan rejected or failed: {outcome:?}"
@@ -166,6 +205,15 @@ pub fn worker() -> Result<()> {
     let policy = ScanPolicy::default();
     let out = std::io::stdout().lock();
     match job {
+        Job::Shell(script) => {
+            drop(out);
+            if let Err(err) =
+                installer::shell(&root.join("readonly/package"), &home.join("game"), &script)
+            {
+                println!("Shell stopped: {err}");
+                return Err(err);
+            }
+        }
         Job::Install(script) => {
             let mut out = out;
             match installer::run(&root.join("readonly/package"), &home.join("game"), &script) {

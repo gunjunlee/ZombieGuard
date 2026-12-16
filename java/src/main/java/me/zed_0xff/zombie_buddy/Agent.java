@@ -24,7 +24,7 @@ public class Agent {
         }
 
         Logger.info("activating ZombieGuard v" + ZombieBuddy.getVersion());
-        Loader.g_instrumentation = inst;
+        Loader.initializeInstrumentation(inst);
         Reflect.init(inst);
 
         if (!Utils.isBlank(agentArgs)) {

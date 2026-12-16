@@ -18,6 +18,11 @@ public final class MainScreenState {
         }
     }
 
+    private static void checkText(String file, String expected) throws Exception {
+        String actual = Files.readString(Path.of(file)).strip();
+        if (!expected.equals(actual)) throw new AssertionError(file + " expected " + expected + " got " + actual);
+    }
+
     private static void verify(Path cache) throws Exception {
         Path save = cache.resolve("Saves/Sandbox/내 월드/check.txt");
         Path options = cache.resolve("options.ini");
@@ -51,6 +56,16 @@ public final class MainScreenState {
                 engine += name;
             }
         }
+        if (Files.exists(Path.of("shell.txt"))) {
+            checkText("done.txt", "done");
+            checkText("media/settings.txt", "private");
+            checkText("shell.txt", "shell");
+            if (Files.exists(Path.of("media/remove.txt")) || Files.exists(Path.of("media/omit.txt"))
+                    || Files.exists(Path.of("zombieguard.remove")))
+                throw new AssertionError("deleted file returned in game session");
+            engine += "Shell";
+        } else if (!engine.isEmpty() && !Files.readString(Path.of("media/settings.txt")).equals("original"))
+            throw new AssertionError("profile changed with Steam source");
         if (!engine.isEmpty()) {
             Path lua = Path.of("media/lua/shared/fixture.lua");
             for (Path part = lua; part != null; part = part.getParent())

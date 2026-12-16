@@ -1,10 +1,12 @@
 # ZombieGuard 배포와 로컬 검증
 
+다음 배포부터 `scripts/release.py`가 한·영 개발자 문서 [ZombieGuard-Modding.md](ZombieGuard-Modding.md)를 앱 ZIP과 함께 별도 릴리스 파일로 올립니다. 문서의 SHA-256도 검증하므로 초안 생성과 재개 사이에 문서를 변경하면 게시가 중단됩니다.
+
 싱글플레이 저장과 멀티플레이 직접 접속을 확인하는 비공개 테스트용입니다. [사용자 설명서](PLAY.md)와 [플랫폼별 결과](../ROADMAP.md)를 먼저 확인하세요. 구독자는 SteamCMD나 개발 도구를 설치할 필요가 없습니다.
 
 ## Mac에서 한 번에 배포하기
 
-저장소 루트에서 `./deploy`를 실행하세요. 게시 없이 빌드와 게임 테스트만 하려면 `./deploy --check`를 실행하세요.
+저장소 루트에서 `./deploy`를 실행하세요. 게시 없이 빌드와 게임 테스트만 하려면 `./deploy --check`를 실행하세요. 이때 로컬에서 빌드한 로더로 개발자 문서의 Java 예제를 컴파일하고 `mod.info`와 허용 메서드 표를 검사합니다. 예제 모드는 실행하지 않습니다. 문서와 코드가 일치하지 않으면 패키징을 중단합니다.
 
 - 대상은 [기존 창작마당 항목 3857007411](https://steamcommunity.com/sharedfiles/filedetails/?id=3857007411)과 [공개 앱 저장소](https://github.com/gunjunlee/ZombieGuard-Releases/releases)입니다. 새 항목을 만들지 않습니다. 처음 설정할 때 Steam 로그인 이름을 입력하세요. 구독 폴더가 없으면 항목 페이지가 열립니다. Steam 다운로드가 끝난 뒤 Enter를 누르세요.
 - GitHub CLI 로그인, 유효한 Developer ID Application 인증서와 Xcode가 필요합니다. Apple 공증용 키체인 프로필이 없으면 `notarytool`이 등록 절차를 시작합니다. 프로필 이름은 `ZombieGuard`입니다. Steam 비밀번호와 Steam Guard 코드는 SteamCMD에만 입력하세요.

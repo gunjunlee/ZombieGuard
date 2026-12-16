@@ -115,7 +115,7 @@ fn profile(
     p.push_str("(allow process-fork)\n(allow signal (target same-sandbox))\n(allow sysctl-read)\n");
 
     // MXC's runner always launches /bin/sh -c; on macOS /bin/sh may re-exec
-    // /bin/bash. These are the only system binaries permitted to execute.
+    // /bin/bash. Only explicit shell jobs add installer utilities to this list.
     p.push_str("(allow process-exec (literal \"/bin/sh\") (literal \"/bin/bash\"))\n");
     for path in executables {
         let _ = writeln!(p, "(allow process-exec (literal {}))", scheme_quote(path));
@@ -391,7 +391,7 @@ pub fn request(
     opts: &ProbeOptions,
     game: Option<&GameAccess<'_>>,
 ) -> Result<ContainerRequest> {
-    build_request(probe, opts, game, None)
+    build_request(probe, opts, game, None, false)
 }
 
 fn build_request(
@@ -399,6 +399,7 @@ fn build_request(
     opts: &ProbeOptions,
     game: Option<&GameAccess<'_>>,
     scanner: Option<(&Path, &[PathBuf])>,
+    _shell: bool,
 ) -> Result<ContainerRequest> {
     let probe = std::fs::canonicalize(probe)?;
     let home = opts.root.join("allowed").canonicalize()?;
@@ -470,6 +471,32 @@ fn build_request(
         }
         if let Some((exe, _)) = scanner {
             executables.push(exe.to_owned());
+        }
+        if _shell {
+            for tool in [
+                "/bin/cp",
+                "/bin/mv",
+                "/bin/rm",
+                "/bin/mkdir",
+                "/bin/rmdir",
+                "/bin/cat",
+                "/bin/ln",
+                "/usr/bin/touch",
+                "/usr/bin/dirname",
+                "/usr/bin/basename",
+                "/usr/bin/sed",
+                "/usr/bin/awk",
+                "/usr/bin/grep",
+                "/usr/bin/cut",
+                "/usr/bin/tr",
+                "/bin/ls",
+                "/bin/pwd",
+            ] {
+                executables.push(crate::integrity::require_regular_file(
+                    Path::new(tool),
+                    "installer utility",
+                )?);
+            }
         }
         let mut cfg = v1::configs::SeatbeltConfig::default();
         cfg.profile_override = Some(profile(

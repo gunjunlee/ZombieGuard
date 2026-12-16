@@ -509,7 +509,7 @@ public final class Launcher {
         source.getAccessibleContext().setAccessibleName(tr("가져올 프로필", "Copy from"));
         var mods = toggle(tr("설치된 모드", "Installed mods"), false);
         var launch = toggle(tr("게임 버전과 메모리", "Game version and memory"), false);
-        var environment = toggle(tr("설치 스크립트로 추가한 파일과 옵션", "Installer files and options"), false);
+        var environment = toggle(tr("게임 사본과 설치 셸 환경", "Game copy and script installations"), false);
         var settings = toggle(tr("게임과 모드 설정", "Game and mod settings"), false);
         var saves = toggle(tr("싱글 및 멀티 세이브", "Solo and multiplayer saves"), false);
         Runnable update = () -> {
@@ -518,7 +518,8 @@ public final class Launcher {
                 box.setEnabled(index > 0);
                 box.setSelected(index > 0 && box != saves);
             }
-            boolean available = index > 1 && Files.isDirectory(items.get(index-1).base().resolve("environment"), NOFOLLOW_LINKS);
+            boolean available = index > 1 && (Files.isDirectory(items.get(index-1).base().resolve("environment"), NOFOLLOW_LINKS)
+                    || Files.isDirectory(items.get(index-1).base().resolve("instance"), NOFOLLOW_LINKS));
             environment.setEnabled(available);
             environment.setSelected(available);
         };
@@ -564,6 +565,30 @@ public final class Launcher {
         }
     }
 
+    void renameProfile(Profile item) {
+        var name = field(item.name, 22);
+        if (!ask(tr("프로필 이름 변경","Rename profile"), tr("저장","Save"), tr("취소","Cancel"), name)) return;
+        try {
+            var renamed = new Profile(item.id, name.getText().strip());
+            if (Profile.all().stream().anyMatch(p -> !p.id.equals(item.id) && p.name.equalsIgnoreCase(renamed.name)))
+                throw new IllegalArgumentException();
+            if (runTask(frame, item, List.of("rename-profile", renamed.name))) {
+                if (profile.equals(item)) { profile = renamed; idle(); }
+                chooseProfile();
+            }
+        } catch (IOException | IllegalArgumentException ex) {
+            error(tr("중복되지 않는 이름을 1~32자로 입력하세요.", "Use a unique profile name of 1–32 characters."));
+        }
+    }
+
+    void deleteProfile(Profile item) {
+        if (confirm(tr("프로필 삭제 · ", "Delete profile · ") + item.name,
+                tr("이 프로필의 월드, 백업, 모드와 게임 사본을 영구 삭제할까요?",
+                   "Permanently delete this profile’s worlds, backups, mods and game copy?"),
+                tr("다른 프로필과 Steam 원본은 유지됩니다.", "Other profiles and Steam files will stay."),
+                tr("영구 삭제", "Delete permanently")) && runTask(frame, item, List.of("delete-profile"))) chooseProfile();
+    }
+
     void chooseProfile() {
         List<Profile> items;
         try { items = Profile.all(); }
@@ -592,7 +617,18 @@ public final class Launcher {
         body.add(scroll(list));
         var create = button(tr("새로 만들기", "Create"), () -> createProfile(items));
         var select = primary(tr("프로필 전환", "Switch profile"), () -> switchProfile(list.getSelectedValue()));
-        page(tr("프로필", "Profiles"), row(create), body, actions(select));
+        var rename = link(tr("이름 변경", "Rename"), () -> renameProfile(list.getSelectedValue()));
+        var delete = link(tr("삭제", "Delete"), () -> deleteProfile(list.getSelectedValue()));
+        delete.setToolTipText(tr("사용 중인 프로필은 전환 후 삭제하세요.", "Switch away from an active profile before deleting it."));
+        Runnable update = () -> {
+            var item = list.getSelectedValue();
+            rename.setEnabled(item != null && item.named());
+            delete.setEnabled(rename.isEnabled() && !item.equals(profile));
+            select.setEnabled(item != null);
+        };
+        list.addListSelectionListener(e -> update.run());
+        update.run();
+        page(tr("프로필", "Profiles"), row(rename, delete, create), body, actions(select));
         list.ensureIndexIsVisible(list.getSelectedIndex());
     }
 
@@ -1160,6 +1196,10 @@ public final class Launcher {
         busy.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
         var title = label(switch (args.getFirst()) {
             case "copy-profile" -> tr("프로필 복사 중", "Copying profile");
+            case "delete-profile" -> tr("프로필 삭제 중", "Deleting profile");
+            case "rename-profile" -> tr("이름 변경 중", "Renaming profile");
+            case "remove-step" -> tr("설치 제거 중", "Removing installation");
+            case "shell" -> tr("게임 사본에서 셸 실행 및 검사 중", "Running shell on a private copy");
             case "install-script" -> tr("격리된 설치 환경에서 검사 중", "Checking sandboxed installation");
             case "reset-environment" -> tr("설치 환경 초기화 중", "Resetting installation");
             case "install-mods", "copy-mods" -> tr("모드 복사 및 검사 중", "Copying and scanning mods");
@@ -1187,20 +1227,21 @@ public final class Launcher {
         busy.setLocationRelativeTo(owner);
         Thread.ofPlatform().start(() -> {
             String result;
+            StringBuilder output = new StringBuilder();
             boolean success = false;
             try {
                 var task = new ProcessBuilder(target.command(executable));
                 task.command().addAll(args);
-                if (args.getFirst().equals("install-script") || args.contains("environment")) {
+                if (List.of("install-script", "shell", "remove-step").contains(args.getFirst())
+                        || (args.getFirst().equals("copy-profile") && args.contains("environment"))) {
                     String version = target.options().version;
                     if (!version.isEmpty()) task.environment().put("SZB_GAME_DIR",
                             versionRoot(common.resolve("ProjectZomboid-" + version)).toString());
                 }
                 var child = task.redirectErrorStream(true).start();
-                StringBuilder output = new StringBuilder();
                 try (var in = child.inputReader(StandardCharsets.UTF_8)) {
                     for (String line; (line = in.readLine()) != null;) {
-                        var progress = Progress.parse(line);
+                        var progress = args.getFirst().equals("shell") ? null : Progress.parse(line);
                         if (progress == null) {
                             if (output.length() < 8192) output.append(line).append('\n');
                         } else SwingUtilities.invokeLater(() -> {
@@ -1219,12 +1260,16 @@ public final class Launcher {
                         case "import" -> args.size() == 2 ? tr("설정을 가져왔습니다.", "Settings imported.")
                                 : tr("가져왔습니다. 게임의 불러오기에서 월드를 선택하세요.",
                                      "Imported. Choose your world from Load in the game.");
+                        case "delete-profile", "rename-profile" -> "";
+                        case "remove-step" -> tr("설치를 제거했습니다.", "Installation removed.");
+                        case "shell" -> tr("셸 실행이 끝났습니다.", "Shell completed.");
                         case "install-script" -> tr("이 프로필에만 설치했습니다.", "Installed for this profile.");
                         case "reset-environment" -> tr("설치 환경을 초기화했습니다.", "Installation reset.");
                         case "copy-profile" -> "";
                         case "restore" -> tr("복원했습니다. 직전 상태는 최신 백업에 있습니다.", "Restored. The newest backup holds your previous data.");
                         default -> tr("월드와 설정을 백업했습니다.", "Worlds and settings backed up.");
                     };
+                else if (reason.contains("profile in use")) result = tr("게임을 먼저 종료하세요.", "Quit the game first.");
                 else if (reason.contains("profile game version changed")) result = failure(reason, false);
                 else if (args.getFirst().equals("install-script") && !reason.contains("profile in use")) {
                     var match = java.util.regex.Pattern.compile("installer rejected: line ([0-9]+)").matcher(reason);
@@ -1232,7 +1277,8 @@ public final class Launcher {
                             "Installation cancelled at line "+match.group(1)+".")
                             : tr("설치 파일이나 옵션을 확인하세요. 기존 설치는 유지됩니다.", "Check installer files and options. Previous installation preserved.");
                 }
-                else if (reason.contains("profile in use")) result = tr("게임을 먼저 종료하세요.", "Quit the game first.");
+                else if (args.getFirst().equals("shell")) result = tr("셸 변경 내용을 적용하지 않았습니다.", "Shell changes were discarded.");
+                else if (args.getFirst().equals("remove-step")) result = tr("이후 설치와의 의존성을 확인하세요.", "Check dependent installations.");
                 else if (reason.contains("no local settings")) result = tr("기존 설정을 찾을 수 없습니다.", "No existing settings found.");
                 else if (reason.contains("unexpected world file")) result = tr("지원하지 않는 파일이 있어 가져오지 않았습니다.", "This world contains unsupported files. Nothing was imported.");
                 else if (reason.contains("profile rollback pending")) result = tr("파일을 사용하는 앱을 닫고 다시 시도하세요. 이전 데이터는 profile.previous에 있습니다.",
@@ -1248,7 +1294,7 @@ public final class Launcher {
             boolean ok = success;
             SwingUtilities.invokeLater(() -> {
                 completed[0] = ok;
-                if ((installing || args.getFirst().equals("copy-profile")) && ok) { busy.dispose(); return; }
+                if ((installing || List.of("copy-profile", "delete-profile", "rename-profile").contains(args.getFirst())) && ok) { busy.dispose(); return; }
                 bar.setIndeterminate(false);
                 bar.setVisible(ok);
                 if (ok) bar.setValue(100);
@@ -1265,7 +1311,14 @@ public final class Launcher {
                 var footer = new JPanel(new BorderLayout(0,18));
                 footer.setOpaque(false);
                 footer.add(status, BorderLayout.NORTH);
-                footer.add(row(done, Box.createHorizontalGlue()));
+                if (args.getFirst().equals("shell") && !output.isEmpty()) {
+                    var log = new JTextArea(output.toString(), 9, 56);
+                    log.setEditable(false);
+                    log.setLineWrap(true);
+                    log.setCaretPosition(0);
+                    footer.add(new JScrollPane(log));
+                }
+                footer.add(row(done, Box.createHorizontalGlue()), BorderLayout.SOUTH);
                 panel.add(footer, BorderLayout.SOUTH);
                 busy.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
                 busy.getRootPane().setDefaultButton(done);
@@ -1303,22 +1356,96 @@ public final class Launcher {
     }
 
     void installer() {
+        boolean windows = File.separatorChar == '\\';
+        String shell = windows ? "CMD" : "Bash";
+        var action = new JComboBox<>(new String[]{
+                tr("제한 모드로 파일 설치", "Install file in restricted mode"),
+                tr("스크립트 또는 설치 순서 파일 실행 · ", "Run script or recipe · ") + shell,
+                tr("명령 직접 입력 · ", "Enter commands · ") + shell,
+                tr("설치 내역 및 개별 제거", "Installation history and removal"),
+                tr("게임 사본 초기화", "Reset game copy")});
+        if (!ask(tr("설치 셸 · ", "Install shell · ") + profile.name, tr("계속", "Continue"), tr("취소","Cancel"),
+                action, label(tr("처음 실행할 때 게임 사본을 만듭니다. 여유 공간을 확인하세요.",
+                        "The first run copies game files. Check available disk space."),14,MUTE),
+                label(tr("셸은 임시 사본에서 실행됩니다. 네트워크와 세이브는 차단됩니다.",
+                        "Shell sessions use a disposable copy without network or save access."),14,MUTE))) return;
+        switch (action.getSelectedIndex()) {
+            case 0, 1 -> installFile(action.getSelectedIndex() == 1, windows);
+            case 2 -> shellCommands(shell, windows);
+            case 3 -> history();
+            case 4 -> {
+                if (confirm(tr("게임 사본 초기화", "Reset game copy"),
+                        tr("모든 셸 설치와 현재 게임 사본을 지울까요?", "Clear all script installations and the current game copy?"),
+                        tr("다음 실행에 새로 복사합니다. 일반 모드와 세이브는 유지됩니다.",
+                           "The next launch rebuilds the copy. Regular mods and saves stay."),
+                        tr("초기화", "Reset"))) runTask(frame, profile, List.of("reset-environment"));
+            }
+        }
+    }
+
+    void installFile(boolean shell, boolean windows) {
         var chooser = new JFileChooser();
         chooser.setAcceptAllFileFilterUsed(false);
+        String[] extensions = !shell ? new String[]{"sh","command","bat","cmd"}
+                : windows ? new String[]{"bat","cmd","zg"} : new String[]{"sh","command","zg"};
         chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter(
-                "Installer (.sh, .command, .bat, .cmd)", "sh", "command", "bat", "cmd"));
+                String.join(", ", extensions), extensions));
         if (chooser.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) return;
         Path file = chooser.getSelectedFile().toPath();
         var selected = field(file.toString(), 32);
         selected.setEditable(false);
         selected.setCaretPosition(selected.getText().length());
-        if (ask(tr("설치 셸 · ", "Install script · ") + profile.name, tr("설치", "Install"), tr("취소","Cancel"),
-                label(tr("아래 폴더 전체를 복사합니다. 모드 전용 폴더인지 확인하세요.",
+        if (ask(tr("설치 셸 · ", "Install shell · ") + profile.name, tr("설치", "Install"), tr("취소","Cancel"),
+                label(tr("폴더 전체를 복사합니다. 모드 전용 폴더인지 확인하세요.",
                         "The entire folder will be copied. Choose a dedicated mod folder."),15,PRINT),
                 selected,
-                label(tr("mkdir, cp/copy, echo만 지원하며 외부 프로그램은 실행하지 않습니다.",
-                        "Supports mkdir, cp/copy and echo. External programs are blocked."),14,MUTE))
-                && runTask(frame, profile, List.of("install-script", file.toString()))) chooseMods();
+                label(shell ? tr("실제 셸을 실행합니다. 이 프로필의 게임 파일을 바꿀 수 있습니다.",
+                        "Runs a system shell that can change this profile’s game files.") :
+                        tr("제한 모드는 mkdir, cp/copy, echo만 지원합니다.",
+                        "Restricted mode supports mkdir, cp/copy and echo."),14,MUTE)))
+            runTask(frame, profile, List.of(shell ? "shell" : "install-script", file.toString()));
+    }
+
+    void shellCommands(String shell, boolean windows) {
+        var text = new JTextArea(12, 55);
+        text.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 14));
+        if (!ask(shell + " · " + profile.name, tr("실행", "Run"), tr("취소","Cancel"),
+                label(tr("게임 폴더에서 한 번에 실행합니다. 대화형 입력은 지원하지 않습니다.",
+                         "Runs once in the game directory. No interactive input."),14,MUTE),
+                new JScrollPane(text)) || text.getText().isBlank()) return;
+        try {
+            var dir = Files.createTempDirectory("zg-commands-");
+            var file = dir.resolve(windows ? "commands.cmd" : "commands.sh");
+            try {
+                Files.writeString(file, text.getText() + System.lineSeparator(), StandardOpenOption.CREATE_NEW);
+                runTask(frame, profile, List.of("shell", file.toString()));
+            } finally { Files.deleteIfExists(file); Files.deleteIfExists(dir); }
+        } catch (IOException ex) { error(tr("명령 파일을 처리할 수 없습니다.", "Could not prepare shell commands.")); }
+    }
+
+    void history() {
+        Path steps = profile.base().resolve("environment/steps");
+        var names = new JComboBox<String>();
+        try {
+            for (int i = 0; i < 1000; i++) {
+                var dir = steps.resolve(String.format(Locale.ROOT, "%04d", i));
+                if (!Files.isDirectory(dir, NOFOLLOW_LINKS)) break;
+                names.addItem((i+1) + ". " + Profile.read(dir.resolve("name.txt"), 255) + "  ·  "
+                        + Profile.read(dir.resolve("sha256"), 64).substring(0, 12));
+            }
+        } catch (IOException | IndexOutOfBoundsException e) {
+            error(tr("설치 내역을 읽을 수 없습니다.", "Cannot read installation history.")); return;
+        }
+        if (names.getItemCount() == 0) {
+            ask(tr("개별 설치 내역이 없습니다.", "No individual installations."), tr("확인","OK"), null,
+                label(tr("이전 버전의 설치는 게임 사본 초기화로 지울 수 있습니다.",
+                         "Reset the game copy to clear legacy installations."),14,MUTE)); return;
+        }
+        names.setPrototypeDisplayValue("0".repeat(45));
+        if (ask(tr("설치 내역", "Installation history"), tr("선택 항목 제거", "Remove selected"), tr("닫기","Close"),
+                names, label(tr("이후 설치가 같은 파일을 바꿨다면 나중에 설치한 내용이 남습니다.",
+                              "Later changes to the same file stay in place."),14,MUTE)))
+            runTask(frame, profile, List.of("remove-step", Integer.toString(names.getSelectedIndex())));
     }
 
     void chooseMods() {
@@ -1413,16 +1540,7 @@ public final class Launcher {
             else if (install(profile, list.checked)) switchProfile(profile);
         });
         var tools = row(add, clear);
-        if (profile.named()) {
-            tools.add(link(tr("설치 셸", "Install script"), this::installer));
-            if (Files.isDirectory(profile.base().resolve("environment"), NOFOLLOW_LINKS))
-                tools.add(link(tr("셸 초기화", "Reset scripts"), () -> {
-                    if (confirm(tr("설치 환경 초기화", "Reset script installation"),
-                            tr("이 프로필에서 스크립트로 추가한 파일과 옵션을 모두 지울까요?", "Remove all script files and options from this profile?"),
-                            tr("일반 모드와 세이브는 유지됩니다.", "Regular mods and saves will stay."),
-                            tr("초기화", "Reset")) && runTask(frame, profile, List.of("reset-environment"))) chooseMods();
-                }));
-        }
+        if (profile.named()) tools.add(link(tr("설치 셸", "Install shell"), this::installer));
         page(tr("모드","Mods"), tools, body, actions(apply,count));
         body.registerKeyboardAction(e -> { search.requestFocusInWindow(); search.selectAll(); },
                 KeyStroke.getKeyStroke(KeyEvent.VK_F, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()),
@@ -1531,8 +1649,8 @@ public final class Launcher {
         if (reason.contains("play profile"))
             return tr("ZombieGuard 저장 폴더를 열 수 없습니다.", "Can't open the ZombieGuard save folder.");
         if (reason.contains("profile game version changed"))
-            return tr("원래 게임 버전을 선택하거나 모드에서 셸 초기화 후 다시 설치하세요.",
-                    "Select the original game version or reset scripts in Mods and reinstall.");
+            return tr("원래 게임 버전을 선택하거나 모드 → 설치 셸 → 게임 사본 초기화 후 다시 설치하세요.",
+                    "Select the original game version or use Mods → Install shell → Reset game copy and reinstall.");
         if (reason.contains("game version"))
             return tr("고급 옵션에서 설치된 게임 버전을 다시 선택하세요.", "Choose an installed version in Advanced.");
         if (reason.contains("Workshop") || reason.contains("agent JAR"))

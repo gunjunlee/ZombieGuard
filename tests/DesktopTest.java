@@ -78,11 +78,22 @@ public final class DesktopTest {
         find(app.frame, JButton.class, b -> "Create".equals(b.getText())).doClick();
         if (!dialogCheck.getNow(false)) throw new AssertionError("profile choices");
         var choices = find(app.frame, JList.class, l -> l.getModel().getSize() == 2);
+        var rename = find(app.frame, JButton.class, b -> "Rename".equals(b.getText()));
+        var delete = find(app.frame, JButton.class, b -> "Delete".equals(b.getText()));
+        if (rename == null || delete == null || rename.isEnabled() || delete.isEnabled())
+            throw new AssertionError("protect default profile");
         choices.setSelectedIndex(1);
+        if (!rename.isEnabled() || !delete.isEnabled()) throw new AssertionError("manage inactive profile");
         find(app.frame, JButton.class, b -> "Switch profile".equals(b.getText())).doClick();
         if (!Launcher.Profile.active().equals(other) || app.options.memory() != 8
                 || app.options.allowUnsignedMods() || !app.options.selected().isEmpty())
             throw new AssertionError("profiles shared launch settings");
+        app.profiles.doClick();
+        if (find(app.frame, JButton.class, b -> "Delete".equals(b.getText())).isEnabled())
+            throw new AssertionError("protect active profile");
+        app.mods.doClick();
+        if (find(app.frame, JButton.class, b -> "Install shell".equals(b.getText())) == null)
+            throw new AssertionError("missing profile shell");
         app.settings.doClick();
         find(app.frame, JSlider.class, s -> true).setValue(11);
         apply();

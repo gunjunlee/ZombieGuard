@@ -65,6 +65,8 @@ final class PatchTransformer {
      * Returns null if a non-optional handle cannot be resolved (caller should drop the patch).
      */
     public static Class<?> preparePatch(Class<?> patchClass, TypeDescription target) {
+        if (StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass().getNestHost() != PatchEngine.class)
+            throw new SecurityException("Patch preparation requires the patch engine");
         Patch patchAnn0 = patchClass.getAnnotation(Patch.class);
         String targetCls0 = (patchAnn0 != null) ? patchAnn0.className() : "";
         String prevClass = g_transformingClass.get();
@@ -145,8 +147,8 @@ final class PatchTransformer {
             }
 
             try {
-                if (Loader.g_instrumentation != null) {
-                    Loader.g_instrumentation.redefineClasses(new ClassDefinition(patchClass, transformedBytes));
+                if (Loader.getInstrumentation() != null) {
+                    Loader.getInstrumentation().redefineClasses(new ClassDefinition(patchClass, transformedBytes));
                 }
             } catch (Exception e) {
                 Logger.debug("Could not redefine patch class " + className + " (non-fatal): " + e.getMessage());

@@ -317,6 +317,7 @@ public class WatchesAPI {
             Logger.error("Watch Add: " + err);
             return err;
         }
+        if (Loader.getInstrumentation() == null) return "Runtime instrumentation is disabled";
         className = normalizeClassName(className);
         String err = checkClassAndMethodExists(className, methodName);
         if (err != null) {

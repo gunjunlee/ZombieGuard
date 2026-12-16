@@ -28,6 +28,42 @@ import java.util.jar.JarOutputStream;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ModJarInjectorTest {
+    @Test
+    void onlyExactGamePatchesAreAllowed() throws Exception {
+        assertTrue(PatchEngine.allowedTarget("zombie.GameWindow", "init"));
+        assertTrue(PatchEngine.allowedTarget("org.lwjglx.opengl.Display", "update"));
+        for (String name : List.of("java.lang.System", "javax.swing.JFrame", "jdk.internal.misc.Unsafe",
+                "net.bytebuddy.ByteBuddy", Loader.class.getName(), "zombie.MissingClass",
+                "othermod.Injected", "*", "zombie.*", "/zombie.*/", "zombie/Bad"))
+            assertFalse(PatchEngine.allowedTarget(name, "init"), name);
+        for (String method : List.of("*", "i*", "/init/", "<clinit>", ""))
+            assertFalse(PatchEngine.allowedTarget("zombie.GameWindow", method), method);
+        assertFalse(PatchEngine.allowedTarget("org.lwjglx.opengl.Display", "destroy"));
+        assertThrows(SecurityException.class, () -> PatchEngine.applyPatches(List.of(), null, null));
+        assertThrows(SecurityException.class, () -> Loader.initializeInstrumentation(null));
+        assertThrows(SecurityException.class, () -> Loader.loadResourceJar("patches.jar", "example", Loader.Phase.PREMAIN));
+        assertThrows(SecurityException.class, () -> PatchTransformer.preparePatch(null, null));
+    }
+
+    @Test
+    void rejectInvalidPatchBeforeDefiningClasses() throws Exception {
+        String name = "example.TestPatch";
+        for (String target : List.of("zombie.GameWindow", "java.lang.String", "*")) {
+            var cw = new ClassWriter(0);
+            cw.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, "example/TestPatch", null, "java/lang/Object", null);
+            var patch = cw.visitAnnotation("Lme/zed_0xff/zombie_buddy/annotations/Patch;", true);
+            patch.visit("className", target);
+            patch.visit("methodName", "init");
+            patch.visitEnd();
+            cw.visitEnd();
+            var jar = new TransformedJar(Map.of(name, cw.toByteArray()), Map.of(), List.of(name), null, null);
+            if (target.equals("zombie.GameWindow")) PatchEngine.validateMod(jar);
+            else assertThrows(IOException.class, () -> PatchEngine.validateMod(jar));
+        }
+        var reserved = new TransformedJar(Map.of(Loader.class.getName(), new byte[0]), Map.of(), List.of(), null, null);
+        assertThrows(IOException.class, () -> PatchEngine.validateMod(reserved));
+    }
+
     @TempDir
     Path tempDir;
 
@@ -173,13 +209,16 @@ class ModJarInjectorTest {
         resources.put("zbtest/merged/resources/Hidden.CLASS", new byte[] { 11 });
         TransformedJar jar = new TransformedJar(classes, resources, List.of(), null, null);
         List<String> appended = new ArrayList<>();
-        Instrumentation previous = Loader.g_instrumentation;
-        Loader.g_instrumentation = recordingInstrumentation(appended);
+        var field = Loader.class.getDeclaredField("instrumentation");
+        field.setAccessible(true);
+        Instrumentation previous = (Instrumentation) field.get(null);
+        field.set(null, recordingInstrumentation(appended));
+        assertNull(Loader.getInstrumentation());
         try {
             ClassLoader loader = ModJarInjector.injectMerged(jar, source, "zbtest.merged.resources");
             assertNotNull(loader.loadClass("zbtest.merged.resources.Probe"));
         } finally {
-            Loader.g_instrumentation = previous;
+            field.set(null, previous);
         }
 
         Set<String> expected = Set.of(
@@ -204,16 +243,18 @@ class ModJarInjectorTest {
                 Map.of(className, classBytes(className, Opcodes.ACC_PUBLIC, "java.lang.Object")),
                 Map.of("zbtest/merged/noinstrument/data.txt", new byte[] { 1 }),
                 List.of(), null, null);
-        Instrumentation previous = Loader.g_instrumentation;
-        Loader.g_instrumentation = null;
+        var field = Loader.class.getDeclaredField("instrumentation");
+        field.setAccessible(true);
+        Instrumentation previous = (Instrumentation) field.get(null);
+        field.set(null, null);
         try {
             assertThrows(IOException.class,
                     () -> ModJarInjector.injectMerged(jar, source, "zbtest.merged.noinstrument"));
             assertThrows(ClassNotFoundException.class,
                     () -> Class.forName(className, false, ModJarInjector.class.getClassLoader()));
         } finally {
-            Loader.g_instrumentation = previous;
+            field.set(null, previous);
         }
-        assertSame(previous, Loader.g_instrumentation);
+        assertSame(previous, field.get(null));
     }
 }

@@ -47,10 +47,15 @@ public class Loader {
         MAIN
     }
 
-    // Package-private: only ZombieBuddy's own classes may touch the instrumentation handle.
-    // External mods (different package) cannot access this field directly, which prevents
-    // an approved mod from gaining unrestricted bytecode manipulation of the entire JVM.
-    static Instrumentation g_instrumentation;
+    private static Instrumentation instrumentation;
+    private static final StackWalker CALLER = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+
+    static void initializeInstrumentation(Instrumentation inst) {
+        if (CALLER.getCallerClass() != Agent.class || instrumentation != null)
+            throw new SecurityException("Only the startup agent may initialize instrumentation");
+        instrumentation = inst;
+    }
+
     static int g_verbosity = 0;
     static boolean g_forceApprovalDialog = false;
 
@@ -97,8 +102,12 @@ public class Loader {
         return g_jarPolicy;
     }
 
+    /** Legacy signature. Never hand the JVM capability to a mod through this API. */
     public static Instrumentation getInstrumentation() {
-        return g_instrumentation;
+        Class<?> caller = CALLER.getCallerClass();
+        if (caller == PatchEngine.class || caller == PatchTransformer.class || caller == ModJarInjector.class)
+            return instrumentation;
+        return null;
     }
 
     /** ZBS verification applies for every policy except {@code allow-all}. */
@@ -149,6 +158,11 @@ public class Loader {
 
     static final String BUNDLED_PATCHES_JAR = "patches.jar";
     static final String BUNDLED_EXPERIMENTAL_JAR = "experimental.jar";
+
+    static boolean isBundledPatch(TransformedJar jar, Class<?> patch) {
+        return jar != null && jar == g_transformed_jars.get(embeddedJarKey(BUNDLED_PATCHES_JAR))
+                && jar.patches().contains(patch.getName()) && patch.getClassLoader() == Loader.class.getClassLoader();
+    }
 
     private static Path embeddedJarKey(String resourceName) {
         return Path.of(resourceName);
@@ -557,6 +571,9 @@ public class Loader {
 
     /** Load a patch jar bundled as a classpath resource inside {@code ZombieBuddy.jar}. */
     static boolean loadResourceJar(String resourceName, String packageName, Phase phase) {
+        if (CALLER.getCallerClass() != Agent.class
+                || !(BUNDLED_PATCHES_JAR.equals(resourceName) || BUNDLED_EXPERIMENTAL_JAR.equals(resourceName)))
+            throw new SecurityException("Only the startup agent may load embedded patches");
         Logger.debug("Loader.loadResourceJar", resourceName, packageName, phase);
         if (Utils.isBlank(resourceName)) {
             Logger.error("Invalid embedded jar resource name");
@@ -586,7 +603,7 @@ public class Loader {
     }
 
     /** Transform a patch jar and define its classes on a mod {@link ClassLoader}. Cached per {@code cacheKey}. */
-    static boolean transformAndLoadJar(Path cacheKey, String packageName, Phase phase, byte[] jarBytes) {
+    private static boolean transformAndLoadJar(Path cacheKey, String packageName, Phase phase, byte[] jarBytes) {
         Logger.debug("Loader.transformAndLoadJar", packageName, phase);
         ClassLoader modLoader = g_mod_loaders.get(cacheKey);
         if (modLoader == null) {
@@ -594,6 +611,9 @@ public class Loader {
                 TransformedJar transformed = jarBytes != null
                         ? Pipeline.transformPatchJar(jarBytes, packageName)
                         : Pipeline.transformPatchJar(cacheKey, packageName);
+                if (jarBytes == null) {
+                    PatchEngine.validateMod(transformed);
+                }
                 modLoader = shouldMergePatchJar(cacheKey, jarBytes)
                         ? ModJarInjector.injectMerged(transformed, jarBytes == null ? cacheKey : null, packageName)
                         : ModJarInjector.inject(transformed);
