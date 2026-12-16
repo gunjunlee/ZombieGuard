@@ -125,6 +125,14 @@ fn inspect(root: &Path) -> Result<GameInstall> {
 
 fn inspect_layout(root: &Path, os: &str) -> Result<GameInstall> {
     let root = require_real_dir(root, "game install (set SZB_GAME_DIR)")?;
+    let root = if os == "linux"
+        && !root.join("projectzomboid.jar").try_exists()?
+        && root.join("projectzomboid").try_exists()?
+    {
+        require_real_dir(&root.join("projectzomboid"), "Linux game directory")?
+    } else {
+        root
+    };
     let (java, jar, natives) = match os {
         "macos" => (
             if cfg!(target_arch = "aarch64") {
@@ -137,7 +145,16 @@ fn inspect_layout(root: &Path, os: &str) -> Result<GameInstall> {
         ),
         // Windows ships the DLLs alongside projectzomboid.jar.
         "windows" => ("jre64/bin/java.exe", "projectzomboid.jar", ""),
-        "linux" => ("jre64/bin/java", "projectzomboid.jar", "linux64"),
+        "linux" => {
+            let natives = if root.join("natives").try_exists()? {
+                "natives"
+            } else if root.join("linux64").try_exists()? {
+                "linux64"
+            } else {
+                ""
+            };
+            ("jre64/bin/java", "projectzomboid.jar", natives)
+        }
         _ => bail!("unsupported platform"),
     };
     let java = require_regular_file(&root.join(java), "bundled JVM")?;
@@ -199,6 +216,26 @@ pub fn parse_acf_build_id(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linux_steam_layout_and_native_directories() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("projectzomboid");
+        std::fs::create_dir_all(root.join("jre64/bin"))?;
+        std::fs::create_dir(root.join("media"))?;
+        for name in ["jre64/bin/java", "projectzomboid.jar"] {
+            std::fs::write(root.join(name), "fixture")?;
+        }
+        for dir in ["", "linux64", "natives"] {
+            std::fs::create_dir_all(root.join(dir))?;
+            for path in [tmp.path(), root.as_path()] {
+                let game = inspect_layout(path, "linux")?;
+                assert_eq!(game.working_dir, root.canonicalize()?);
+                assert_eq!(game.native_dir, root.join(dir).canonicalize()?);
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn windows_dlls_live_next_to_the_game_jar() -> Result<()> {

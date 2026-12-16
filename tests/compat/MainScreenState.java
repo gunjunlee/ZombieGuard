@@ -29,6 +29,12 @@ public final class MainScreenState {
             if (!Files.isSameFile(natives, Path.of(".")) || !Files.isRegularFile(natives.resolve("ZGFixture.dll")))
                 throw new AssertionError("Windows native search path must follow the active game copy");
         }
+        if (System.getProperty("os.name").startsWith("Linux")) {
+            String[] paths = System.getProperty("java.library.path").split(":");
+            if (paths.length != 2 || !Files.isSameFile(Path.of(paths[0]), Path.of("."))
+                    || !Files.isRegularFile(Path.of(paths[1], "ZGFixture.so")))
+                throw new AssertionError("Linux native search path must include the game and natives directories");
+        }
         Path save = cache.resolve("Saves/Sandbox/내 월드/check.txt");
         Path options = cache.resolve("options.ini");
         Path choice = cache.resolve("mods/default.txt");

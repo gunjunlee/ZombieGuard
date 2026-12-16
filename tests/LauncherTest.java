@@ -70,6 +70,10 @@ public final class LauncherTest {
         equal(slider.getMaximum(), 32, "maximum");
     }
     static void testWorlds() throws Exception {
+        for (boolean mods : List.of(false, true)) {
+            String blocked = Launcher.failure("BLOCKED: Windows ProcessContainer requires PSEC", mods);
+            check(blocked.contains("PSEC") && blocked.contains("Windows 10"), "explain missing Windows isolation");
+        }
         check(Launcher.failure("cannot prepare selected mod: mod storage limit", false)
                 .contains("Free up disk space"), "explain the size limit");
         check(Launcher.failure("cannot prepare selected mod: map list changed since game start", false)

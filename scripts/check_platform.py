@@ -315,12 +315,16 @@ def check(base, session=False):
         arch = "aarch64" if platform.machine() == "arm64" else "x86_64"
         java = root / f"PlugIns/jre-{arch}/Contents/Home/bin/java"
     else:
+        if system == "Linux":
+            root /= "projectzomboid"
         work = root
-        natives = root if system == "Windows" else root / "linux64"
+        natives = root if system == "Windows" else root / "natives"
         java = root / "jre64/bin" / ("java" + suffix)
     natives.mkdir(parents=True)
     if system == "Windows":
         (root / "ZGFixture.dll").write_bytes(b"fixture")
+    elif system == "Linux":
+        (natives / "ZGFixture.so").write_bytes(b"fixture")
     (work / "media").mkdir()
     (work / "projectzomboid.jar").touch()
     (steam / "appmanifest_108600.acf").write_bytes(b'"buildid" "12345"\n')

@@ -41,6 +41,7 @@ fn base_entry(name: &str) -> bool {
         "media"
             | "win64"
             | "linux64"
+            | "natives"
             | "projectzomboid.jar"
             | "stdlib.lua"
             | "stdlib.lbc"
@@ -50,6 +51,7 @@ fn base_entry(name: &str) -> bool {
     ) || name.ends_with(".dylib")
         || name.ends_with(".dll")
         || name.ends_with(".so")
+        || name.contains(".so.")
         || (name.starts_with("projectzomboid") && name.ends_with(".json"))
 }
 
@@ -162,6 +164,7 @@ fn change_allowed(path: &Path) -> Result<()> {
     ensure!(
         !key.starts_with("win64/")
             && !key.starts_with("linux64/")
+            && !key.starts_with("natives/")
             && !key.contains(".so.")
             && ![
                 ".dll", ".so", ".dylib", ".exe", ".jar", ".class", ".com", ".sys", ".jnilib"
@@ -278,7 +281,7 @@ fn materialize(base: &Path, env: &Path, dest: &Path, game: &GameInstall) -> Resu
             fs::hard_link(path, target)?;
         }
     }
-    for dir in ["media", "win64", "linux64"] {
+    for dir in ["media", "win64", "linux64", "natives"] {
         if base.join(dir).is_dir() {
             fs::create_dir_all(dest.join(dir))?;
         }

@@ -1,5 +1,11 @@
 # Verification and remaining work
 
+## Windows isolation and Linux discovery · 2026-12-16
+
+Windows 10 x86_64 user report, default profile without additional mods. Play exited before a game window appeared. The ready check reported missing PSEC. Exact Windows build, game version, JVM and GPU unknown. The current backend requires native ProcessContainer. Windows 10 remains unsupported. Both Windows architectures passed MSVC Clippy and cross-packaging. No Windows runtime retest.
+
+Linux discovery passed with packaged binaries in offline Ubuntu 22.04 x86_64 and Debian 12 arm64 containers, using an empty fixture under ProjectZomboid/projectzomboid with and without natives, neither with linux64. No real game, JVM or GPU test on Linux. macOS 26.5.2 arm64 M4 Pro, Metal 4, Temurin 25.0.5.1, local game 42.23.0 (bda9fe80f6), Steam 27379912. Passed 110 Python tests, 84 Rust tests (one ignored helper), two explicit MXC JVM tests, Java compatibility, 152 contract checks and packaged Mac signature and ready checks. No full game or GPU run in this pass.
+
 ## Windows root DLL layout · 2026-12-16
 
 A Windows x86_64 user confirmed that discovery reached their F: Steam library but stopped at the nonexistent win64 directory. Their DLLs were beside projectzomboid.jar. The Windows client and profile JVM now use the active game root. Windows OS version, game build, JVM and GPU were not reported. A layout regression test passed on macOS 26.5.2 arm64 with no win64 folder. The Windows CI fixture now checks java.library.path against a root-level dummy DLL. Windows x86_64 and ARM64 cross-builds and MSVC Clippy passed. The updated Windows fixture and real Windows launch have not run. Mac tests passed 110 Python, 83 Rust (one ignored helper exercised by its parent), two explicit sandbox JVM cases and 152 contract checks.

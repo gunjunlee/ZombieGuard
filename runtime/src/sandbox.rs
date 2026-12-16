@@ -14,6 +14,18 @@ use std::path::{Path, PathBuf};
 
 pub fn platform_support() -> Platform {
     let support = v1::platform_support();
+    // Other MXC backends cannot satisfy our Windows Process policy.
+    #[cfg(windows)]
+    if !support
+        .available_methods
+        .iter()
+        .any(|method| method == "processcontainer")
+    {
+        return Platform {
+            supported: false,
+            reason: Some("Windows ProcessContainer requires PSEC. Windows 10 is unsupported. Update Windows 11 and restart.".into()),
+        };
+    }
     Platform {
         supported: support.is_supported,
         reason: support.reason,

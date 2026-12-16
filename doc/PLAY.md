@@ -4,7 +4,9 @@
 
 기존 월드로 시작하려면 Windows, Mac, Linux에서 **세이브 가져오기**를 누르세요. 복사가 끝나면 **실행 → 불러오기**에서 월드를 고르세요. 그다음부터는 게임에서 **이어하기**를 누르면 됩니다.
 
-Steam의 **설정 → 저장 공간**에 등록한 다른 드라이브와 외장 디스크도 자동으로 확인합니다. 앱을 열기 전에 디스크를 연결하세요. Windows에서 실행 오류가 뜨면 ZIP 전체를 새 폴더에 풀고 Steam에서 게임 파일 무결성을 확인하세요.
+**Windows 요구 사항** · 현재 Windows 10에서는 게임을 실행할 수 없습니다. Windows 11은 [MXC 프로세스 격리(PSEC)](https://support.microsoft.com/en-us/servicing/os/windows-11/2026/08/kb5120998-windows-11-24h2-25h2-update)가 필요합니다. Windows Update로 업데이트하고 다시 시작하세요. 압축을 푼 폴더의 PowerShell에서 `./ZombieGuard.exe ready 2>&1 | Out-String`으로 확인할 수 있습니다. PSEC 오류가 계속되면 `winver`의 버전과 OS 빌드를 알려 주세요.
+
+Steam의 **설정 → 저장 공간**에 등록한 다른 드라이브와 외장 디스크도 자동으로 확인합니다. 앱을 열기 전에 디스크를 연결하세요. Windows에서 게임 파일을 찾지 못하면 ZIP 전체를 새 폴더에 풀고 Steam에서 게임 파일 무결성을 확인하세요.
 
 ## 처음 쓰는 경우
 
@@ -119,7 +121,9 @@ Windows에서는 `%USERPROFILE%\Zomboid`에서 읽습니다. 백업 경로의 `~
 
 ## English
 
-ZombieGuard checks additional libraries registered in **Steam → Settings → Storage**. Connect external drives before opening the app. On Windows, if startup fails, extract the entire ZIP into a new folder and verify the game files in Steam.
+**Windows requirements** · Windows 10 cannot launch the game through ZombieGuard. Windows 11 requires [MXC process isolation (PSEC)](https://support.microsoft.com/en-us/servicing/os/windows-11/2026/08/kb5120998-windows-11-24h2-25h2-update). Install Windows updates and restart. Run `./ZombieGuard.exe ready 2>&1 | Out-String` in PowerShell from the extracted folder. If PSEC is still unavailable, report the version and OS build shown by `winver`.
+
+ZombieGuard checks additional libraries registered in **Steam → Settings → Storage**. Connect external drives before opening the app. On Windows, if the game files are missing, extract the entire ZIP into a new folder and verify the game files in Steam.
 
 **Press Play in Steam to open ZombieGuard after one-time setup.** Click Play to start the game, or Import saves to bring in an existing world on Windows, Mac or Linux. Your original game saves stay separate.
 

@@ -384,7 +384,10 @@ fn launch(args: &[String]) -> Result<u8> {
     }
     let platform = sandbox::platform_support();
     if !platform.supported {
-        eprintln!("BLOCKED: {:?}", platform.reason);
+        eprintln!(
+            "BLOCKED: {}",
+            platform.reason.as_deref().unwrap_or("sandbox unavailable")
+        );
         return Ok(78);
     }
     let probe = std::env::current_exe()?
@@ -626,6 +629,14 @@ fn launch_settings(memory: &str, display: &str) -> Result<(u32, Option<String>)>
 }
 
 fn jvm_args(game: &GameInstall, home: &Path, heap: u32) -> Result<Vec<String>> {
+    let mut libraries = jvm_path(&game.native_dir)?;
+    if cfg!(target_os = "linux") {
+        let root = jvm_path(&game.working_dir)?;
+        ensure!(!root.contains(':'), "invalid Java library path");
+        if root != libraries {
+            libraries = format!("{root}:{libraries}");
+        }
+    }
     let mut argv = vec![
         jvm_path(&game.java)?,
         "-Djava.awt.headless=true".into(),
@@ -637,7 +648,7 @@ fn jvm_args(game: &GameInstall, home: &Path, heap: u32) -> Result<Vec<String>> {
         "-XX:-CreateCoredumpOnCrash".into(),
         format!("-Xmx{heap}m"),
         "-XX:+UseZGC".into(),
-        format!("-Djava.library.path={}", jvm_path(&game.native_dir)?),
+        format!("-Djava.library.path={libraries}"),
         format!("-Duser.home={}", jvm_path(home)?),
         format!("-Djava.io.tmpdir={}", jvm_path(home)?),
     ];

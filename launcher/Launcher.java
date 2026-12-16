@@ -195,6 +195,10 @@ public final class Launcher {
         if (!Files.isDirectory(folder, NOFOLLOW_LINKS)) throw new IOException("game version");
         boolean mac = System.getProperty("os.name").startsWith("Mac");
         Path root = mac ? folder.resolve("Project Zomboid.app/Contents") : folder;
+        if (System.getProperty("os.name").startsWith("Linux")
+                && !Files.exists(root.resolve("projectzomboid.jar"), NOFOLLOW_LINKS)
+                && Files.isDirectory(root.resolve("projectzomboid"), NOFOLLOW_LINKS))
+            root = root.resolve("projectzomboid");
         Path jar = root.resolve(mac ? "Java/projectzomboid.jar" : "projectzomboid.jar");
         if (!Files.isRegularFile(jar, NOFOLLOW_LINKS) || !jar.toRealPath().startsWith(folder.toRealPath()))
             throw new IOException("game version");
@@ -1628,6 +1632,11 @@ public final class Launcher {
     }
 
     static String failure(String reason, boolean hasMods) {
+        if (reason.contains("BLOCKED:") && reason.contains("PSEC"))
+            return tr("Windows 10은 지원되지 않습니다. Windows 11은 업데이트 후 다시 시작하세요. (PSEC)",
+                    "PSEC unavailable. Windows 10 is unsupported. Update Windows 11 and restart.");
+        if (reason.contains("BLOCKED:"))
+            return tr("격리 기능을 사용할 수 없어 실행을 차단했습니다.", "Launch blocked because sandboxing is unavailable.");
         if (reason.contains("mod storage limit"))
             return tr("모드를 준비할 공간이 부족합니다. 디스크 공간을 확보하거나 필요 없는 모드를 꺼 주세요.",
                     "Not enough space to prepare mods. Free up disk space or turn off unused mods.");
