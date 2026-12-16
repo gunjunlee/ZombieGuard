@@ -1,5 +1,11 @@
 # Verification and remaining work
 
+## Windows AppContainer test build · 2026-12-16
+
+Windows 10 and 11 now share the direct LPAC backend. Both block multiplayer and CMD. Private game and JVM files are reused across launches. Imported profile data may need one migration for in-place autosaves. The earlier PSEC and Windows CMD results below concern previous builds.
+
+Cross-built x86_64 and ARM64 Windows ZIPs on macOS 26.5.2 (25F84), Apple M4 Pro arm64, Metal 4, Temurin 25.0.5.1, Rust 1.95.0, local game 42.23.0 (bda9fe80f6), Steam 27379912. Both ZIPs passed SHA-256 and integrity checks. Both host executables import AppContainer and job APIs. Neither headless executable imports user32 or shell32 directly. MSVC Clippy passed on both targets. Local checks passed 86 Rust tests (one ignored helper invoked by its parent), 110 Python tests, two explicit MXC JVM cases, Mac probe and 153 contract checks. No Windows runtime was available. Windows OS builds, actual sandbox grants, packaged launch, game JVM, graphics, save migration and cache reuse remain unverified on both architectures. No Windows CI or real gameplay run in this pass.
+
 ## Windows isolation and Linux discovery · 2026-12-16
 
 Windows 10 x86_64 user report, default profile without additional mods. Play exited before a game window appeared. The ready check reported missing PSEC. Exact Windows build, game version, JVM and GPU unknown. The current backend requires native ProcessContainer. Windows 10 remains unsupported. Both Windows architectures passed MSVC Clippy and cross-packaging. No Windows runtime retest.

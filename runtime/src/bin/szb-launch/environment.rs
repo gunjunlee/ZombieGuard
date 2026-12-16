@@ -70,17 +70,64 @@ fn version(root: &Path, game: &GameInstall) -> Result<()> {
 // Installation is off the game path until the last rename. No writable copy uses hard links.
 fn freeze(profile: &Profile, game: &GameInstall, source: Option<&Path>) -> Result<PathBuf> {
     let live = profile.base().join("instance");
-    if !live.try_exists()? {
+    let offline = sandbox::appcontainer_mode();
+    let stamp = format!(
+        "lpac1-{}-{}",
+        game.main_jar_sha256,
+        game.steam_build_id.as_deref().unwrap_or("")
+    );
+    let exists = live.try_exists()?;
+    if exists {
+        require_real_dir(&live, "private game")?;
+    }
+    let marker = live.join("cache-version");
+    let refresh = offline
+        && exists
+        && (!marker.try_exists()?
+            || fs::read_to_string(require_regular_file(&marker, "cache version")?)? != stamp);
+    if !exists || refresh {
         eprintln!("Preparing a private game copy");
         let tmp = tempfile::tempdir_in(profile.base())?;
         let dir = tmp.path().join("game");
-        fs::create_dir(&dir)?;
+        sandbox::private_game_dir(&dir, profile.base(), false)?;
+        let reuse = refresh && marker.try_exists()?;
+        if reuse {
+            for name in ["game", "jre64"] {
+                require_real_dir(&live.join(name), "cached game")?;
+            }
+        }
+        if offline {
+            let jre = tmp.path().join("jre64");
+            sandbox::private_game_dir(&jre, profile.base(), false)?;
+            let source = require_real_dir(&game.root.join("jre64"), "bundled runtime")?;
+            for item in fs::read_dir(source)? {
+                let item = item?;
+                let old = live.join("jre64").join(item.file_name());
+                refresh_assets(
+                    &item.path(),
+                    reuse.then_some(old.as_path()),
+                    &jre.join(item.file_name()),
+                    0,
+                )?;
+            }
+            fs::write(tmp.path().join("cache-version"), &stamp)?;
+        }
         let root = source.unwrap_or(&game.working_dir);
         ensure!(!dir.starts_with(root), "invalid game root");
         for item in fs::read_dir(root)? {
             let item = item?;
             if base_entry(&item.file_name().to_string_lossy().to_ascii_lowercase()) {
-                copy_assets(&item.path(), &dir.join(item.file_name()), 0)?;
+                let dest = dir.join(item.file_name());
+                if reuse {
+                    refresh_assets(
+                        &item.path(),
+                        Some(&live.join("game").join(item.file_name())),
+                        &dest,
+                        0,
+                    )?;
+                } else {
+                    copy_assets(&item.path(), &dest, 0)?;
+                }
             }
         }
         ensure!(
@@ -88,7 +135,18 @@ fn freeze(profile: &Profile, game: &GameInstall, source: Option<&Path>) -> Resul
             "game changed during copy"
         );
         fs::write(tmp.path().join("version"), &game.main_jar_sha256)?;
-        fs::rename(tmp.path(), &live)?;
+        if refresh {
+            let old = tempfile::tempdir_in(profile.base())?;
+            let previous = old.path().join("previous");
+            fs::rename(&live, &previous)?;
+            if let Err(err) = fs::rename(tmp.path(), &live) {
+                let retained = old.keep();
+                fs::rename(retained.join("previous"), &live)?;
+                return Err(err.into());
+            }
+        } else {
+            fs::rename(tmp.path(), &live)?;
+        }
     }
     require_real_dir(&live, "private game")?;
     version(&live, game)?;
@@ -103,20 +161,73 @@ fn freeze(profile: &Profile, game: &GameInstall, source: Option<&Path>) -> Resul
     Ok(dir)
 }
 
-fn copy_assets(src: &Path, dest: &Path, depth: u8) -> Result<()> {
+// The trusted launcher always starts the Steam JVM. This cache is for
+// the sandbox only. The profile lock serializes cache updates and game use.
+fn cached_java(base: &Path, game: &GameInstall) -> Result<PathBuf> {
+    let java = require_regular_file(
+        &base
+            .parent()
+            .context("instance")?
+            .join("jre64/bin/java.exe"),
+        "private Java",
+    )?;
+    ensure!(
+        sha256_file(&java)? == sha256_file(&game.java)?,
+        "bundled Java changed"
+    );
+    Ok(java)
+}
+pub(super) fn offline_default(
+    profile: &Profile,
+    game: &mut GameInstall,
+    access: &mut Vec<PathBuf>,
+) -> Result<()> {
+    let dir = freeze(profile, game, None)?;
+    game.java = cached_java(&dir, game)?;
+    game.main_jar = dir.join("projectzomboid.jar");
+    game.native_dir = dir.clone();
+    game.working_dir = dir.clone();
+    *access = vec![dir.clone(), dir.parent().unwrap().join("jre64")];
+    Ok(())
+}
+
+fn refresh_assets(src: &Path, old: Option<&Path>, dest: &Path, depth: u8) -> Result<()> {
     ensure!(depth < 64, "game directory too deep");
     if src.is_dir() {
-        require_real_dir(src, "asset directory")?;
-        fs::create_dir(dest)?;
-        for entry in fs::read_dir(src)? {
-            let entry = entry?;
-            copy_assets(&entry.path(), &dest.join(entry.file_name()), depth + 1)?;
+        require_real_dir(src, "game directory")?;
+        if let Some(dir) = old
+            && dir.try_exists()?
+            && dir.is_dir()
+        {
+            require_real_dir(dir, "old game directory")?;
         }
+        fs::create_dir(dest)?;
+        for item in fs::read_dir(src)? {
+            let item = item?;
+            let previous = old.map(|p| p.join(item.file_name()));
+            refresh_assets(
+                &item.path(),
+                previous.as_deref(),
+                &dest.join(item.file_name()),
+                depth + 1,
+            )?;
+        }
+    } else if let Some(prev) = old
+        && prev.is_file()
+        && identical(src, prev)?
+    {
+        fs::hard_link(prev, dest)?;
+    } else if sandbox::appcontainer_mode() || old.is_some() {
+        copy_file(src, dest)?;
     } else {
         open_regular(src)?;
         fs::copy(src, dest)?;
     }
     Ok(())
+}
+
+fn copy_assets(src: &Path, dest: &Path, depth: u8) -> Result<()> {
+    refresh_assets(src, None, dest, depth)
 }
 
 type Files = BTreeMap<PathBuf, PathBuf>;
@@ -522,8 +633,19 @@ pub(super) fn activate(
 ) -> Result<tempfile::TempDir> {
     let base = freeze(profile, game, None)?;
     let tmp = tempfile::tempdir_in(profile.base())?;
-    let dest = tmp.path().join("game");
-    materialize(&base, &profile.base().join("environment"), &dest, game)?;
+    let env = profile.base().join("environment");
+    if sandbox::appcontainer_mode() {
+        game.java = cached_java(&base, game)?;
+    }
+    let dest = if sandbox::appcontainer_mode() && !env.try_exists()? {
+        base
+    } else {
+        let parent = tmp.path().join("session");
+        sandbox::private_game_dir(&parent, profile.base(), false)?;
+        let dest = parent.join("game");
+        materialize(&base, &env, &dest, game)?;
+        dest
+    };
     argv.extend(options(&dest)?);
     let scripts = dest.join("mods");
     if scripts.try_exists()? {
@@ -549,4 +671,31 @@ pub(super) fn activate(
     game.working_dir = dest.clone();
     game.main_jar = dest.join("projectzomboid.jar");
     Ok(tmp)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn refresh_reuses_only_unchanged_private_files() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let src = tmp.path().join("steam");
+        let old = tmp.path().join("old");
+        let fresh = tmp.path().join("fresh");
+        fs::create_dir(&src)?;
+        for name in ["same", "changed", "removed"] {
+            fs::write(src.join(name), b"old")?;
+        }
+        refresh_assets(&src, None, &old, 0)?;
+        fs::remove_file(src.join("removed"))?;
+        fs::write(src.join("changed"), b"new")?;
+        refresh_assets(&src, Some(&old), &fresh, 0)?;
+        assert!(!fresh.join("removed").exists());
+        assert_eq!(fs::read(fresh.join("changed"))?, b"new");
+        assert_eq!(fs::read(old.join("changed"))?, b"old");
+        fs::write(old.join("same"), b"linked")?;
+        assert_eq!(fs::read(fresh.join("same"))?, b"linked");
+        assert_eq!(fs::read(src.join("same"))?, b"old");
+        Ok(())
+    }
 }

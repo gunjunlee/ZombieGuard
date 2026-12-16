@@ -185,6 +185,12 @@ impl Profile {
         #[cfg(windows)]
         {
             recover_swap(&root)?;
+            if root.try_exists()? {
+                require_real_dir(&root, "profile")?;
+                for name in std::iter::once("Saves").chain(SHARED.iter().copied()) {
+                    recover_swap(&root.join(name))?;
+                }
+            }
             if id.is_some() {
                 recover_swap(&root.with_file_name("environment"))?;
             }
@@ -325,7 +331,23 @@ impl Profile {
             #[cfg(unix)]
             std::os::unix::fs::symlink(dir, link)?;
             #[cfg(windows)]
-            std::os::windows::fs::symlink_dir(dir, link)?;
+            {
+                // Imports and restored backups have ordinary host ACLs. Migrate
+                // each such tree once. Never change permissions on untrusted files.
+                if !crate::sandbox::has_write_grant(dir, self.base())? {
+                    let tmp = tempfile::tempdir_in(self.base())?;
+                    let parent = tmp.path().join("private");
+                    crate::sandbox::private_game_dir(&parent, self.base(), true)?;
+                    let fresh = parent.join("data");
+                    backups::copy_tree(dir, &fresh, |_| Ok(true), &mut |_| {})?;
+                    ensure!(
+                        crate::sandbox::has_write_grant(&fresh, self.base())?,
+                        "AppContainer profile ACL missing"
+                    );
+                    staged_swap(dir, &fresh)?;
+                }
+                junction::create(dir, &link)?;
+            }
         }
         for name in SETTINGS {
             if let Some(data) = read_ini(&self.settings_dir(name).join(name))? {

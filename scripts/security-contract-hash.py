@@ -112,6 +112,7 @@ PROTECTED = [
     "runtime/src/probe.rs",
     "runtime/src/sandbox.rs",
     "runtime/src/sandbox/scan.rs",
+    "runtime/src/sandbox/appcontainer.rs",
     "runtime/src/policy.rs",
     "runtime/tests/t1_security.rs",
     "runtime/tests/jvm_compat.rs",

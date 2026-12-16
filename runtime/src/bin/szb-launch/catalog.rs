@@ -343,7 +343,14 @@ impl Catalog {
         (self.scan)(scratch.path())?;
         for (entry, dest) in pending {
             fs::rename(&entry.preview, dest.with_extension("preview"))?;
-            fs::rename(dest, &entry.preview)?;
+            if sandbox::appcontainer_mode() {
+                let tmp = tempfile::tempdir_in(root.join("readonly"))?;
+                let staged = tmp.path().join("mod");
+                snapshot(&dest, &staged, 0, &mut ModBudget::default())?;
+                fs::rename(staged, &entry.preview)?;
+            } else {
+                fs::rename(dest, &entry.preview)?;
+            }
             entry.loaded = true;
         }
         fs::write(

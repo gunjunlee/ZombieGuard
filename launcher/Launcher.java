@@ -19,6 +19,7 @@ public final class Launcher {
         HOVER = new Color(0x28394a), GOLD = new Color(0xffaa60);
 
     static final List<String> SCREENS = List.of("auto", "1280x720", "1600x900", "1920x1080", "fullscreen");
+    static final boolean LPAC = Boolean.getBoolean("zombieguard.lpac");
     static final int MIN_GB = 2, DEFAULT_GB = 6, MAX_GB = 32;
     static final String VERSION_PATTERN = "[0-9]+(?:[.][0-9]+){1,3}";
     static final Path CONFIG = Path.of(System.getProperty("user.home"), ".zombieguard", "launcher.properties");
@@ -467,7 +468,11 @@ public final class Launcher {
         play.setForeground(INK);
         play.setBackground(GOLD);
         play.setEnabled(true);
-        multiplayer.setEnabled(true);
+        multiplayer.setEnabled(!LPAC);
+        if (LPAC) {
+            multiplayer.setText(tr("오프라인 전용", "Offline only"));
+            multiplayer.setToolTipText(tr("AppContainer 실험 모드", "Experimental AppContainer mode"));
+        }
         mods.setText(tr("모드", "Mods") + (options.selected.isEmpty() ? "" : "  " + options.selected.size()));
         mods.setEnabled(true);
         settings.setEnabled(true);
@@ -1371,12 +1376,18 @@ public final class Launcher {
                 tr("명령 직접 입력 · ", "Enter commands · ") + shell,
                 tr("설치 내역 및 개별 제거", "Installation history and removal"),
                 tr("게임 사본 초기화", "Reset game copy")});
+        if (LPAC) {
+            action.removeItemAt(2);
+            action.removeItemAt(1);
+        }
         if (!ask(tr("설치 셸 · ", "Install shell · ") + profile.name, tr("계속", "Continue"), tr("취소","Cancel"),
                 action, label(tr("처음 실행할 때 게임 사본을 만듭니다. 여유 공간을 확인하세요.",
                         "The first run copies game files. Check available disk space."),14,MUTE),
-                label(tr("셸은 임시 사본에서 실행됩니다. 네트워크와 세이브는 차단됩니다.",
+                label(LPAC ? tr("AppContainer에서는 제한 모드만 사용할 수 있습니다.", "Only restricted installation is available in AppContainer.") :
+                        tr("셸은 임시 사본에서 실행됩니다. 네트워크와 세이브는 차단됩니다.",
                         "Shell sessions use a disposable copy without network or save access."),14,MUTE))) return;
-        switch (action.getSelectedIndex()) {
+        int selected = action.getSelectedIndex();
+        switch (LPAC && selected > 0 ? selected + 2 : selected) {
             case 0, 1 -> installFile(action.getSelectedIndex() == 1, windows);
             case 2 -> shellCommands(shell, windows);
             case 3 -> history();
@@ -1632,9 +1643,12 @@ public final class Launcher {
     }
 
     static String failure(String reason, boolean hasMods) {
-        if (reason.contains("BLOCKED:") && reason.contains("PSEC"))
-            return tr("Windows 10은 지원되지 않습니다. Windows 11은 업데이트 후 다시 시작하세요. (PSEC)",
-                    "PSEC unavailable. Windows 10 is unsupported. Update Windows 11 and restart.");
+        if (reason.contains("Windows offline only"))
+            return tr("AppContainer에서는 오프라인 게임과 제한 모드 설치만 가능합니다.",
+                    "AppContainer supports offline play and restricted installation only.");
+        if (reason.contains("Windows AppContainer") || (LPAC && reason.contains("sandbox self-test")))
+            return tr("AppContainer 격리 실패로 차단했습니다. PowerShell에서 .\\ZombieGuard.exe ready를 실행하세요.",
+                    "AppContainer isolation failed. Run .\\ZombieGuard.exe ready in PowerShell.");
         if (reason.contains("BLOCKED:"))
             return tr("격리 기능을 사용할 수 없어 실행을 차단했습니다.", "Launch blocked because sandboxing is unavailable.");
         if (reason.contains("mod storage limit"))

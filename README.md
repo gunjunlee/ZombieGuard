@@ -1,6 +1,6 @@
 # ZombieGuard
 
-After [one-time setup · 한국어 / English](doc/PLAY.md), press **Play** in Steam to open **ZombieGuard**. Choose **Play**, **Multiplayer** or **Import saves** (Windows, Mac and Linux). Choose **Mods** in the game. For direct solo play, enable **Advanced → Skip launcher in Steam**.
+After [one-time setup · 한국어 / English](doc/PLAY.md), press **Play** in Steam to open **ZombieGuard**. Choose **Play** or **Import saves**. Windows 10 and 11 use experimental offline AppContainer isolation. Multiplayer and native shell installation are available only on macOS and Linux. Choose **Mods** in the game. For direct solo play, enable **Advanced → Skip launcher in Steam**.
 
 **로컬 테스트용입니다.** 월드와 설정은 ZombieGuard에 따로 저장됩니다. Steam 친구 초대는 아직 지원하지 않습니다. [배포 및 검증 절차](doc/WORKSHOP.md)와 [플랫폼별 결과](ROADMAP.md)를 확인하세요.
 

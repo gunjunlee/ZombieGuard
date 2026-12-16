@@ -300,8 +300,7 @@ pub fn prepare_fixtures(
     }
     #[cfg(windows)]
     {
-        std::os::windows::fs::symlink_file(&secret, &link)
-            .with_context(|| format!("creating Windows symlink fixture {}", link.display()))?;
+        junction::create(secret.parent().context("secret parent")?, &link)?;
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -450,9 +449,15 @@ pub fn run_probe(opts: &ProbeOptions) -> ProbeReport {
     ));
 
     let link = opts.root.join("allowed/escape-link");
+    #[cfg(not(windows))]
     let link_is_symlink = fs::symlink_metadata(&link)
         .map(|meta| meta.file_type().is_symlink())
         .unwrap_or(false);
+    #[cfg(windows)]
+    let (link_is_symlink, link) = (
+        junction::get_target(&link).is_ok(),
+        link.join(opts.secret.file_name().unwrap_or_default()),
+    );
     if link_is_symlink {
         checks.push(check(
             "symlink_escape_read",

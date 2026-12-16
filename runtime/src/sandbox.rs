@@ -1,5 +1,80 @@
-//! Probe each workload with its actual grants before handing it to MXC.
+//! Probe each workload with its actual grants before launch.
+#[cfg(windows)]
+mod appcontainer;
 pub mod scan;
+#[cfg(windows)]
+pub fn spawn(req: ContainerRequest) -> Result<appcontainer::Child> {
+    appcontainer::spawn(req).context("Windows AppContainer launch")
+}
+#[cfg(not(windows))]
+pub fn spawn(req: ContainerRequest) -> Result<v1::MxcProcess> {
+    Ok(v1::spawn(req, Default::default())?)
+}
+
+#[cfg(not(windows))]
+pub fn capture(request: ContainerRequest) -> Result<v1::ExecutionResult> {
+    Ok(v1::run(request, Default::default())?)
+}
+#[cfg(windows)]
+pub fn capture(request: ContainerRequest) -> Result<v1::ExecutionResult> {
+    use std::io::Read;
+    fn collect(
+        stream: impl Read + Send + 'static,
+    ) -> std::thread::JoinHandle<std::io::Result<Vec<u8>>> {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            stream
+                .take(4 * 1024 * 1024 + 1)
+                .read_to_end(&mut bytes)
+                .map(|_| bytes)
+        })
+    }
+    let mut child = spawn(request)?;
+    let out = collect(child.take_stdout().context("no stdout")?);
+    let err = collect(child.take_stderr().context("no stderr")?);
+    let outcome = child.wait()?;
+    let stdout = out
+        .join()
+        .map_err(|_| anyhow::anyhow!("stdout interrupted"))??;
+    let stderr = err
+        .join()
+        .map_err(|_| anyhow::anyhow!("stderr interrupted"))??;
+    ensure!(
+        stdout.len() <= 4 * 1024 * 1024 && stderr.len() <= 4 * 1024 * 1024,
+        "sandbox output exceeded limit"
+    );
+    Ok(v1::ExecutionResult {
+        outcome,
+        stdout,
+        stderr,
+        warnings: vec![],
+        output_metadata: None,
+    })
+}
+
+fn profile_key(base: &Path) -> String {
+    crate::integrity::sha256_bytes(base.as_os_str().as_encoded_bytes())
+}
+pub fn private_game_dir(path: &Path, base: &Path, writable: bool) -> Result<()> {
+    #[cfg(windows)]
+    {
+        appcontainer::profile_dir(path, &profile_key(base), writable)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (base, writable);
+        Ok(std::fs::create_dir(path)?)
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn has_write_grant(path: &Path, base: &Path) -> Result<bool> {
+    appcontainer::has_write_grant(path, &profile_key(base))
+}
+
+pub const fn appcontainer_mode() -> bool {
+    cfg!(windows)
+}
 
 use crate::multiplayer::Session;
 use crate::probe::{ProbeOptions, ProbeReport};
@@ -12,20 +87,17 @@ use mxc_sdk::v1::{self, ContainerRequest, Containment, WaitResult};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
+pub fn platform_support() -> Platform {
+    // Actual availability is verified by creating a fresh lowbox and running the probe.
+    Platform {
+        supported: true,
+        reason: None,
+    }
+}
+#[cfg(not(windows))]
 pub fn platform_support() -> Platform {
     let support = v1::platform_support();
-    // Other MXC backends cannot satisfy our Windows Process policy.
-    #[cfg(windows)]
-    if !support
-        .available_methods
-        .iter()
-        .any(|method| method == "processcontainer")
-    {
-        return Platform {
-            supported: false,
-            reason: Some("Windows ProcessContainer requires PSEC. Windows 10 is unsupported. Update Windows 11 and restart.".into()),
-        };
-    }
     Platform {
         supported: support.is_supported,
         reason: support.reason,
@@ -40,7 +112,7 @@ pub struct Platform {
 pub fn backend_name() -> &'static str {
     match std::env::consts::OS {
         "macos" => "mxc-seatbelt",
-        "windows" => "mxc-processcontainer",
+        "windows" => "windows-lpac",
         "linux" => "mxc-bubblewrap",
         _ => "unsupported",
     }
@@ -63,7 +135,7 @@ pub fn quote_command(argv: &[String]) -> Result<String> {
         }
         #[cfg(windows)]
         {
-            // Windows CreateProcess quoting (MXC ProcessContainer).
+            // Windows CreateProcess quoting.
             out.push('"');
             let mut backslashes = 0usize;
             for ch in arg.chars() {
@@ -359,6 +431,8 @@ fn probe_command(probe_exe: &Path, opts: &ProbeOptions) -> Result<String> {
 /// Keep the private tree and the network denial control alive for the entire job.
 pub struct Workspace {
     pub opts: ProbeOptions,
+    #[cfg(windows)]
+    _profile: appcontainer::Profile,
     _temp: tempfile::TempDir,
     _listener: TcpListener,
 }
@@ -374,6 +448,9 @@ impl Workspace {
         }
         let temp = builder.tempdir()?;
         let base = temp.path().canonicalize()?;
+        #[cfg(windows)]
+        let profile = appcontainer::Profile::new(&base.join("fixtures"))
+            .context("Windows AppContainer setup")?;
         let mut opts = crate::probe::prepare_fixtures(
             &base.join("fixtures"),
             &base.join("secret"),
@@ -383,6 +460,8 @@ impl Workspace {
         opts.network_target = Some(listener.local_addr()?);
         Ok(Self {
             opts,
+            #[cfg(windows)]
+            _profile: profile,
             _temp: temp,
             _listener: listener,
         })
@@ -406,6 +485,28 @@ pub fn request(
     build_request(probe, opts, game, None, false)
 }
 
+fn staged_exe(opts: &ProbeOptions, exe: &Path) -> Result<PathBuf> {
+    if !appcontainer_mode() {
+        return Ok(exe.to_owned());
+    }
+    let dest = opts
+        .root
+        .join("readonly")
+        .join(exe.file_name().context("missing executable name")?);
+    if dest.try_exists()? {
+        let file = crate::integrity::require_regular_file(&dest, "staged executable")?;
+        ensure!(
+            crate::integrity::sha256_file(exe)? == crate::integrity::sha256_file(&file)?,
+            "staged executable changed"
+        );
+        return Ok(file);
+    }
+    let mut input = crate::integrity::open_regular(exe)?;
+    let mut out = std::fs::File::create_new(&dest)?;
+    std::io::copy(&mut input, &mut out)?;
+    Ok(dest)
+}
+
 fn build_request(
     probe: &Path,
     opts: &ProbeOptions,
@@ -413,7 +514,12 @@ fn build_request(
     scanner: Option<(&Path, &[PathBuf])>,
     _shell: bool,
 ) -> Result<ContainerRequest> {
+    ensure!(
+        !appcontainer_mode() || (!_shell && game.is_none_or(|g| g.session.is_none())),
+        "Windows offline only"
+    );
     let probe = std::fs::canonicalize(probe)?;
+    let probe = staged_exe(opts, &probe)?;
     let home = opts.root.join("allowed").canonicalize()?;
     let mut readonly = vec![opts.root.join("readonly").canonicalize()?, probe.clone()];
     let mut inputs = &[][..];
@@ -465,6 +571,11 @@ fn build_request(
         ("SZB_SANDBOX_BACKEND".into(), backend_name().into()),
         ("SZB_SANDBOX_ACTIVE".into(), "1".into()),
     ];
+    if appcontainer_mode()
+        && let Some(profile) = game.and_then(|g| g.profile)
+    {
+        env.push(("SZB_PROFILE_CAP".into(), profile_key(profile.base())));
+    }
     for key in ["HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP"] {
         env.push((key.into(), home_str.clone()));
     }
@@ -532,7 +643,7 @@ fn build_request(
         denied.push(utf8(&exe.canonicalize()?)?);
     }
     // On macOS profile_override is the effective policy. Seatbelt rejects
-    // high-level port rules. The other backends enforce them through MXC.
+    // high-level port rules. Linux uses MXC port rules. Windows rejects multiplayer.
     let egress = NetworkEgressPolicy {
         default: Some(NetworkAction::Deny),
         #[cfg(not(target_os = "macos"))]
@@ -588,7 +699,7 @@ fn build_request(
     })
 }
 
-/// Probe the exact grants before handing the final request to MXC.
+/// Probe the exact grants before starting the JVM.
 /// The digest correlates this pair within one invocation, it is not attestation.
 pub fn verified_jvm(
     probe: &Path,
@@ -624,15 +735,16 @@ pub fn verify(request: &mut ContainerRequest, digest: &str) -> Result<ProbeRepor
         .as_mut()
         .context("missing environment")?
         .push(("SZB_POLICY_SHA256".into(), digest.into()));
-    let result = v1::run(request.clone(), Default::default())?;
+    let result = capture(request.clone())?;
     ensure!(
         result.warnings.is_empty(),
-        "MXC policy warnings: {:?}",
+        "sandbox policy warnings: {:?}",
         result.warnings
     );
     ensure!(
         matches!(result.outcome, WaitResult::Exited(0)),
-        "sandbox self-test failed: {} {}",
+        "sandbox self-test failed ({:?}): {} {}",
+        result.outcome,
         String::from_utf8_lossy(&result.stdout),
         String::from_utf8_lossy(&result.stderr)
     );

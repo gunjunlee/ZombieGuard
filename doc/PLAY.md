@@ -4,7 +4,7 @@
 
 기존 월드로 시작하려면 Windows, Mac, Linux에서 **세이브 가져오기**를 누르세요. 복사가 끝나면 **실행 → 불러오기**에서 월드를 고르세요. 그다음부터는 게임에서 **이어하기**를 누르면 됩니다.
 
-**Windows 요구 사항** · 현재 Windows 10에서는 게임을 실행할 수 없습니다. Windows 11은 [MXC 프로세스 격리(PSEC)](https://support.microsoft.com/en-us/servicing/os/windows-11/2026/08/kb5120998-windows-11-24h2-25h2-update)가 필요합니다. Windows Update로 업데이트하고 다시 시작하세요. 압축을 푼 폴더의 PowerShell에서 `./ZombieGuard.exe ready 2>&1 | Out-String`으로 확인할 수 있습니다. PSEC 오류가 계속되면 `winver`의 버전과 OS 빌드를 알려 주세요.
+**Windows 10·11 실험 지원** · AppContainer로 오프라인 싱글플레이만 실행합니다. 멀티플레이와 CMD는 차단됩니다. 압축을 푼 폴더에서 PowerShell로 `./ZombieGuard.exe ready 2>&1 | Out-String`을 실행하세요. `ready`는 격리 준비 검사가 통과했다는 뜻입니다. 실제 게임 실행과 그래픽은 별도로 확인해야 합니다. NTFS에 설치하고 관리자 권한으로 실행하지 마세요.
 
 Steam의 **설정 → 저장 공간**에 등록한 다른 드라이브와 외장 디스크도 자동으로 확인합니다. 앱을 열기 전에 디스크를 연결하세요. Windows에서 게임 파일을 찾지 못하면 ZIP 전체를 새 폴더에 풀고 Steam에서 게임 파일 무결성을 확인하세요.
 
@@ -41,15 +41,15 @@ Steam의 **설정 → 저장 공간**에 등록한 다른 드라이브와 외장
 
 ### 설치 셸
 
-이름이 있는 프로필에서 처음 설치 셸을 사용하거나 게임을 시작하면 Steam 게임의 미디어, 게임 JAR, 네이티브 라이브러리 등 필요한 파일을 따로 복사합니다. Steam 원본에 직접 설치해 둔 파일도 포함될 수 있으므로 깨끗한 설치에서 시작하세요. 프로필마다 게임 데이터 한 벌, 실제 셸 실행 중에는 임시 사본 한 벌만큼 공간을 준비하세요. 기본 프로필은 기존 방식대로 동작합니다.
+이름이 있는 프로필에서 처음 설치 셸을 사용하거나 게임을 시작하면 Steam 게임의 미디어, 게임 JAR, 네이티브 라이브러리 등 필요한 파일을 따로 복사합니다. Steam 원본에 직접 설치해 둔 파일도 포함될 수 있으므로 깨끗한 설치에서 시작하세요. 프로필마다 게임 데이터 한 벌, 실제 셸 실행 중에는 임시 사본 한 벌만큼 공간을 준비하세요. Windows에서는 기본 프로필도 게임과 JVM을 한 번 복사해 재사용합니다. Steam 빌드나 게임 JAR이 바뀌면 변경된 파일만 복사합니다. 기존 세이브나 복원한 세이브는 권한 설정을 위해 처음 한 번 이전할 수 있습니다. 이후 자동 저장은 같은 폴더에 기록합니다.
 
 ZIP을 받았다면 빈 폴더에 해당 모드만 압축 해제하세요. 예를 들어 `다운로드/ExampleMod/`에 풀었다면 그 안의 스크립트를 선택하세요. 다운로드 폴더에 스크립트를 바로 두면 다른 다운로드 파일까지 설치기에 노출될 수 있습니다.
 
 **모드 → 설치 셸**에서 다음 중 하나를 고르세요.
 
 - **제한 모드**는 mkdir, cp/copy, echo 등 간단한 명령만 처리합니다.
-- **스크립트 또는 설치 순서 파일 실행**은 Mac과 Linux에서 Bash(`.sh`, `.command`), Windows에서 CMD(`.bat`, `.cmd`)를 사용합니다. Windows 스크립트 파일명에는 영문과 숫자, 점, 밑줄, 하이픈만 쓰세요. **선택한 파일이 들어 있는 폴더 전체**를 복사하므로 개인 파일이 없는 모드 전용 폴더에서 선택하세요.
-- **명령 직접 입력**은 여러 줄을 한 번에 실행합니다. 표준 입력을 기다리는 대화형 프로그램은 지원하지 않습니다. 조회 명령만 실행하면 설치 기록을 만들지 않습니다.
+- **스크립트 또는 설치 순서 파일 실행**은 Mac과 Linux에서 Bash(`.sh`, `.command`)를 사용합니다. Windows에서는 제한 모드에서 지원하는 파일 명령만 처리합니다. `.bat`과 `.cmd` 파일을 선택해도 CMD는 실행되지 않습니다.
+- **명령 직접 입력**은 Mac과 Linux에서 여러 줄을 한 번에 실행합니다. 표준 입력을 기다리는 대화형 프로그램은 지원하지 않습니다. 조회 명령만 실행하면 설치 기록을 만들지 않습니다.
 - **설치 내역 및 개별 제거**에서 순서와 파일명, 스크립트 해시 앞부분을 확인하세요. 해당 단계의 파일 변경을 제외하며 이후 단계에서 같은 파일을 다시 쓴 경우 그 결과가 남습니다. 의존하는 모드가 있으면 나중에 설치한 모드부터 제거하세요.
 - **게임 사본 초기화**는 셸 설치와 사본을 지웁니다. 일반 설치 모드와 세이브는 유지됩니다. 다음 실행에서 다시 복사합니다. 게임 JAR가 바뀌면 원래 버전으로 돌아가거나 초기화 후 설치하세요. 이전 런처에서 만든 셸 환경은 개별 삭제할 수 없습니다.
 
@@ -63,7 +63,7 @@ RUN setup.sh
 RUN verify.sh
 ```
 
-`game` 대신 `projectzomboid.jar`의 SHA-256을 적으면 다른 버전에서 설치가 거부됩니다. Windows에서는 `.cmd` 또는 `.bat`를 사용하세요. 각 줄은 같은 작업 폴더에서 새 셸로 실행되므로 변수는 공유하지 않습니다. 최대 32개이며 한 단계가 실패하면 모두 취소됩니다. Bash는 `-e`를 사용합니다. CMD 스크립트는 오류가 나면 명시적으로 `exit /b 1` 등으로 종료하세요. OS별로 사용 가능한 도구가 다르며 Python 설치기와 별도 Java 에이전트는 지원하지 않습니다. PZO 4.7.3의 창작마당 모드를 설치해도 별도 최적화 엔진은 적용되지 않습니다. Mac에서는 Viewpoint용 MooGL 수동 설치기도 기기 확인 단계에서 차단됩니다.
+`game` 대신 `projectzomboid.jar`의 SHA-256을 적으면 다른 버전에서 설치가 거부됩니다. Windows에서는 설치 순서 파일 실행이 차단됩니다. 각 줄은 같은 작업 폴더에서 새 셸로 실행되므로 변수는 공유하지 않습니다. 최대 32개이며 한 단계가 실패하면 모두 취소됩니다. Bash는 `-e`를 사용합니다. CMD 스크립트는 오류가 나면 명시적으로 `exit /b 1` 등으로 종료하세요. OS별로 사용 가능한 도구가 다르며 Python 설치기와 별도 Java 에이전트는 지원하지 않습니다. PZO 4.7.3의 창작마당 모드를 설치해도 별도 최적화 엔진은 적용되지 않습니다. Mac에서는 Viewpoint용 MooGL 수동 설치기도 기기 확인 단계에서 차단됩니다.
 
 ## 기본 프로필에서 모드 선택하기
 
@@ -83,7 +83,7 @@ RUN verify.sh
 
 게임이 멈췄다면 Steam에서 **중지**를 누르세요. 앱에서 시작했다면 **강제 종료**를 누르세요. 게임이 15초 동안 종료되지 않으면 강제로 닫히며 최근 진행 상황을 잃을 수 있습니다.
 
-## 멀티플레이 시험하기
+## Mac과 Linux에서 멀티플레이 시험하기
 
 1. 앱에서 **멀티플레이**를 누르고 서버 IP를 입력하세요. 기본 포트는 `16261`입니다. 포트가 `16262`라면 `192.168.1.10:16262`처럼 입력하세요.
 2. 게임의 서버 목록에서 같은 주소를 선택하세요. Steam 인증이 필요 없는 서버여야 하며 버전과 모드가 맞아야 합니다.
@@ -121,7 +121,7 @@ Windows에서는 `%USERPROFILE%\Zomboid`에서 읽습니다. 백업 경로의 `~
 
 ## English
 
-**Windows requirements** · Windows 10 cannot launch the game through ZombieGuard. Windows 11 requires [MXC process isolation (PSEC)](https://support.microsoft.com/en-us/servicing/os/windows-11/2026/08/kb5120998-windows-11-24h2-25h2-update). Install Windows updates and restart. Run `./ZombieGuard.exe ready 2>&1 | Out-String` in PowerShell from the extracted folder. If PSEC is still unavailable, report the version and OS build shown by `winver`.
+**Experimental Windows 10 and 11 support** · AppContainer supports offline single-player only. Multiplayer and CMD are blocked. In PowerShell, run `./ZombieGuard.exe ready 2>&1 | Out-String` from the extracted folder. A successful check covers sandbox readiness. Game startup and graphics need separate verification. Use NTFS and run as a standard user. Each profile including the default caches a private game and JVM copy. After a Steam build or game JAR change, unchanged cached files are reused. Existing or imported saves may need a one-time migration before in-place autosaves.
 
 ZombieGuard checks additional libraries registered in **Steam → Settings → Storage**. Connect external drives before opening the app. On Windows, if the game files are missing, extract the entire ZIP into a new folder and verify the game files in Steam.
 
@@ -151,9 +151,9 @@ Use **Copy from** and check the installed mods, game version and memory, install
 
 Rename profiles from the list. Switch away before deleting one. Deleting a profile permanently removes its worlds and backups. Named profiles copy game data on first play or installation. Start with a clean game. Allow room for one copy per profile and an extra temporary copy while running a native shell. The trusted bundled JVM stays shared. If the game JAR changes, switch back or reset and reinstall.
 
-Open **Mods → Install shell**. Restricted mode handles mkdir, cp/copy and echo. Explicit script mode runs Bash on Mac/Linux or CMD on Windows. Extract each ZIP into its own empty folder, such as `Downloads/ExampleMod/`. Select the script inside it. A script placed directly in Downloads could read unrelated files there. Its entire contents become the read-only `MOD_DIR`. The working directory is a disposable `GAME_DIR`. Use **Enter commands** for a one-shot multiline session. No interactive input or downloads. Changes to game assets are supported. Keep the JVM, game JAR and native libraries intact. Only append `-Dzg.mod.*` properties to `zombieguard.args`. Mods under `mods/<name>/42` receive normal checks. Python installers and additional Java agents are unsupported. Installing the Workshop component of PZO 4.7.3 does not activate its separate optimization engine. On Mac the manual MooGL installer for Viewpoint stops at the architecture check.
+Open **Mods → Install shell**. Restricted mode handles mkdir, cp/copy and echo. Bash scripts, recipes and manual commands are available on Mac and Linux only. Windows reads supported instructions in restricted mode without running CMD. Extract each ZIP into its own empty folder, such as `Downloads/ExampleMod/`. Select the script inside it. A script placed directly in Downloads could read unrelated files there. Its entire contents become the read-only `MOD_DIR`. The working directory is a disposable `GAME_DIR`. Use **Enter commands** for a one-shot multiline session. No interactive input or downloads. Changes to game assets are supported. Keep the JVM, game JAR and native libraries intact. Only append `-Dzg.mod.*` properties to `zombieguard.args`. Mods under `mods/<name>/42` receive normal checks. Python installers and additional Java agents are unsupported. Installing the Workshop component of PZO 4.7.3 does not activate its separate optimization engine. On Mac the manual MooGL installer for Viewpoint stops at the architecture check.
 
-Select a `.zg` recipe starting with `FROM game` or `FROM <game JAR SHA-256>`, then up to 32 lines such as `RUN setup.sh` and `RUN verify.sh`. Scripts must be siblings of the recipe. Use `.sh` or `.command` on Unix and `.bat` or `.cmd` on Windows. Windows filenames accept ASCII letters, digits, dots, underscores and hyphens. Steps share files and run in separate shells. Bash uses `-e`. Return a nonzero exit code on failure in CMD. Failure discards the whole recipe. **Installation history and removal** removes one set of changes. Later writes to the same files remain. Remove dependent scripts first. **Reset game copy** clears all script changes including legacy installations and rebuilds on next launch. Regular mods and saves stay.
+Select a `.zg` recipe starting with `FROM game` or `FROM <game JAR SHA-256>`, then up to 32 lines such as `RUN setup.sh` and `RUN verify.sh`. Scripts must be siblings of the recipe. Use `.sh` or `.command` on macOS or Linux. Steps share files and run in separate shells. Bash uses `-e`. Failure discards the whole recipe. **Installation history and removal** removes one set of changes. Later writes to the same files remain. Remove dependent scripts first. **Reset game copy** clears all script changes including legacy installations and rebuilds on next launch. Regular mods and saves stay.
 
 ### Default profile
 
@@ -177,6 +177,6 @@ To bring in worlds, close both games and choose **Import saves** on the left. Wo
 
 Close the game and choose **Advanced → Back up now** before trying new mods. **Restore** lists dates and scopes. **Settings only** leaves all worlds untouched. **Worlds and settings** restores both. Each restore first backs up the affected data. Installed mods remain unchanged. Backups stay in `~/.zombieguard/backups` for Default or `~/.zombieguard/profiles/<ID>/backups` for named profiles. Copy important backups to a separate device.
 
-**Multiplayer** is experimental. Enter a compatible non-Steam server's IPv4 address in the app, then choose it in the game's server list. The default port is `16261`. For `16262`, enter e.g. `192.168.1.10:16262`. Restart the game to switch servers. Match the server's version and mods. Mods can send data to the chosen server. Solo worlds are available through **Play** only. Hosting and Steam invites are unavailable.
+**Multiplayer** is experimental on macOS and Linux only. Enter a compatible non-Steam server's IPv4 address in the app, then choose it in the game's server list. The default port is `16261`. For `16262`, enter e.g. `192.168.1.10:16262`. Restart the game to switch servers. Match the server's version and mods. Mods can send data to the chosen server. Solo worlds are available through **Play** only. Hosting and Steam invites are unavailable.
 
 Tested with 42.23 on Apple Silicon. Windows and Linux gameplay is unverified. Based on ZombieBuddy by Zed and contributors. Java mods are unofficial and unsupported by The Indie Stone.

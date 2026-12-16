@@ -166,6 +166,7 @@ fn launcher(steam: bool) -> Result<u8> {
             "-Dapple.awt.application.name=ZombieGuard",
             &format!("-Dzombieguard.version={version}"),
             &format!("-Dzombieguard.package={status}"),
+            &format!("-Dzombieguard.lpac={}", sandbox::appcontainer_mode()),
             "-jar",
         ])
         .arg(jvm_path(&ui)?)
@@ -307,6 +308,10 @@ fn launch(args: &[String]) -> Result<u8> {
             "unsupported profile action"
         );
     }
+    if sandbox::appcontainer_mode() && matches!(mode, "multiplayer" | "multiplayer-ui" | "shell") {
+        eprintln!("BLOCKED: Windows offline only");
+        return Ok(78);
+    }
     if mode == "steam" {
         return launcher(true);
     }
@@ -403,8 +408,16 @@ fn launch(args: &[String]) -> Result<u8> {
         install_agent(&staging, &agent, Some(config.agent_sha256()))?;
         let access = GameAccess {
             java: &game.java,
-            readonly: std::slice::from_ref(&game.root),
-            cwd: &game.working_dir,
+            readonly: if sandbox::appcontainer_mode() {
+                &[]
+            } else {
+                std::slice::from_ref(&game.root)
+            },
+            cwd: if sandbox::appcontainer_mode() {
+                &staging
+            } else {
+                &game.working_dir
+            },
             gui: true,
             profile: None,
             session: None,
@@ -418,7 +431,11 @@ fn launch(args: &[String]) -> Result<u8> {
     let mut request = if mode == "probe" {
         sandbox::request(&probe, opts, None)?
     } else {
-        let mut game = game_for_java(&staging)?;
+        let mut game = if sandbox::appcontainer_mode() {
+            discover_game()?
+        } else {
+            game_for_java(&staging)?
+        };
         let multiplayer = matches!(mode, "multiplayer" | "multiplayer-ui");
         let packaged =
             multiplayer || matches!(mode, "play" | "play-ui" | "play-smoke" | "render-test");
@@ -487,10 +504,21 @@ fn launch(args: &[String]) -> Result<u8> {
         } else {
             None
         };
+        // Validate external mods before creating the default persistent profile.
+        let mut catalog = catalog::Catalog::new(check_batch);
+        let staged_ids = if mode == "test" {
+            Vec::new()
+        } else {
+            stage_mods(&staging.join("mods"), mod_inputs, &mut catalog.budget)?
+        };
+        if sandbox::appcontainer_mode() && key.is_none() {
+            let store = Profile::open(false)?;
+            environment::offline_default(&store, &mut game, &mut access)?;
+            profile = Some(store);
+        }
         let mut argv = jvm_args(&game, &home, heap)?;
         argv.extend(extras);
         let mut classpath = vec![PathBuf::from(jvm_path(&game.main_jar)?)];
-        let mut catalog = catalog::Catalog::new(check_batch);
         let zomboid = home.join("Zomboid");
         let main = if mode == "test" {
             let suite = require_real_dir(Path::new(&inputs[1]), "test suite")?;
@@ -498,6 +526,13 @@ fn launch(args: &[String]) -> Result<u8> {
                 suite.join("PatchedSuite.class").is_file(),
                 "missing test suite"
             );
+            let suite = if sandbox::appcontainer_mode() {
+                let dest = staging.join("suite");
+                snapshot(&suite, &dest, 0, &mut ModBudget::default())?;
+                dest
+            } else {
+                suite
+            };
             access.push(suite.clone());
             let suite = PathBuf::from(jvm_path(&suite)?);
             classpath.extend([suite.clone(), suite.join("deps/*")]);
@@ -508,7 +543,7 @@ fn launch(args: &[String]) -> Result<u8> {
             ));
             "PatchedSuite"
         } else {
-            let mut ids = stage_mods(&staging.join("mods"), mod_inputs, &mut catalog.budget)?;
+            let mut ids = staged_ids;
             fs::create_dir(&zomboid)?;
             if run_mode {
                 let store = match profile.take() {
@@ -548,7 +583,7 @@ fn launch(args: &[String]) -> Result<u8> {
                 #[cfg(unix)]
                 std::os::unix::fs::symlink(entry.path(), link)?;
                 #[cfg(windows)]
-                std::os::windows::fs::symlink_dir(entry.path(), link)?;
+                junction::create(entry.path(), link)?;
             }
             let options = zomboid.join("options.ini");
             if let Some(settings) = display {
@@ -590,6 +625,7 @@ fn launch(args: &[String]) -> Result<u8> {
         };
         let code = start()?;
         if code == 0
+            && run_mode
             && let Some(store) = profile
         {
             if interactive && key.is_none() {
@@ -935,7 +971,7 @@ fn run(
     if stop.as_ref().is_some_and(|s| s.is_finished()) {
         return Ok(130);
     }
-    let mut child = v1::spawn(request, Default::default())?;
+    let mut child = sandbox::spawn(request)?;
     if !child.warnings().is_empty() {
         child.kill()?;
         bail!("MXC warnings: {:?}", child.warnings());

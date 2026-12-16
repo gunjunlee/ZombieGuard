@@ -71,8 +71,8 @@ public final class LauncherTest {
     }
     static void testWorlds() throws Exception {
         for (boolean mods : List.of(false, true)) {
-            String blocked = Launcher.failure("BLOCKED: Windows ProcessContainer requires PSEC", mods);
-            check(blocked.contains("PSEC") && blocked.contains("Windows 10"), "explain missing Windows isolation");
+            check(Launcher.failure("Windows AppContainer self-test", mods).contains("ready"), "AppContainer check");
+            check(Launcher.failure("BLOCKED: Windows offline only", mods).contains("offline"), "offline mode");
         }
         check(Launcher.failure("cannot prepare selected mod: mod storage limit", false)
                 .contains("Free up disk space"), "explain the size limit");
