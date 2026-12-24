@@ -1,5 +1,9 @@
 # ZombieGuard
 
+> **Discontinued · looking for a maintainer.** I no longer have time to work on this. There will be no more updates or security fixes, so do not rely on it to protect you from malicious mods. It was last tested with Project Zomboid 42.23.0. No packaged app was ever released, so you need to [build it from source](#build-and-test). Fork it freely under the [MIT license](LICENSE.txt). If you want to take over, [open an issue](https://github.com/gunjunlee/ZombieGuard/issues).
+>
+> **개발 중단 · 관리자를 찾습니다.** 더 이상 개발할 여유가 없습니다. 앞으로 업데이트와 보안 수정이 없으니 악성 모드를 막는 용도로 의존하지 마세요. Project Zomboid 42.23.0에서 마지막으로 테스트했습니다. 배포된 앱이 없어 [소스에서 직접 빌드](#build-and-test)해야 합니다. [MIT 라이선스](LICENSE.txt)에 따라 자유롭게 포크하세요. 이어서 맡고 싶다면 [이슈](https://github.com/gunjunlee/ZombieGuard/issues)를 남겨 주세요.
+
 After [one-time setup · 한국어 / English](doc/PLAY.md), press **Play** in Steam to open **ZombieGuard**. Choose **Play** or **Import saves**. Windows 10 and 11 use experimental offline AppContainer isolation. Multiplayer and native shell installation are available only on macOS and Linux. Choose **Mods** in the game. For direct solo play, enable **Advanced → Skip launcher in Steam**.
 
 **로컬 테스트용입니다.** 월드와 설정은 ZombieGuard에 따로 저장됩니다. Steam 친구 초대는 아직 지원하지 않습니다. [배포 및 검증 절차](doc/WORKSHOP.md)와 [플랫폼별 결과](ROADMAP.md)를 확인하세요.

@@ -1,6 +1,6 @@
 # Security policy
 
-**Experimental preview. Do not run untrusted mods on a personal machine.** Report security issues directly to the maintainer through a private channel. Omit personal paths, game files, keys and live mod samples.
+**Experimental preview. Do not run untrusted mods on a personal machine.** **This project is discontinued and security issues will not be fixed here.** Report them in [issues](https://github.com/gunjunlee/ZombieGuard/issues) so that users and forks can see them. Omit personal paths, game files, keys and live mod samples.
 
 ## Boundary
 
@@ -60,4 +60,4 @@ The launcher can copy selected single-player worlds and specific INI files from 
 
 ## Change control
 
-A same-branch hash manifest detects drift. The private repository requires ten GitHub Actions checks and code owner review for protected paths on `master`, including administrator changes. Only repository administrators may create, move or delete tags. Keep administrator credentials out of automation. A proposal from automation is untrusted. The diagnosis workflow receives fixed job labels only for repair, never raw logs. Its optional proposal and isolated retest jobs have no publishing authority. Keep `CODEX_REPAIR_ENABLED` unset. The private repository currently lacks the required environment approval rule. No automatic distribution of this preview is permitted while OS and licensed tests are incomplete.
+A same-branch hash manifest detects drift. The Actions workflows are disabled while the project is unmaintained. The repository requires ten GitHub Actions checks and code owner review for protected paths on `master`, including administrator changes. Only repository administrators may create, move or delete tags. Keep administrator credentials out of automation. A proposal from automation is untrusted. The diagnosis workflow receives fixed job labels only for repair, never raw logs. Its optional proposal and isolated retest jobs have no publishing authority. Keep `CODEX_REPAIR_ENABLED` unset. The repository currently lacks the required environment approval rule. No automatic distribution of this preview is permitted while OS and licensed tests are incomplete.
