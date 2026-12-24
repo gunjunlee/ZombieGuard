@@ -302,6 +302,7 @@ fn profile(
             "com.apple.audio.audiohald",
             "com.apple.audio.coreaudiod",
             "com.apple.cfprefsd.daemon",
+            "com.apple.cfprefsd.agent",
             "com.apple.tsm.uiserver",
             "com.apple.hiservices-xpcservice",
             "com.apple.MTLCompilerService",
@@ -316,6 +317,8 @@ fn profile(
             let _ = writeln!(p, "    (global-name \"{name}\")");
         }
         p.push_str(")\n");
+        // Receive input-source switches on the per-process Text Services Manager port.
+        p.push_str("(allow mach-register (local-name \"com.apple.tsm.portname\"))\n");
         // Window buffers use POSIX shared memory. HID clients receive no grants.
 
         p.push_str(
@@ -824,11 +827,18 @@ mod tests {
     use super::*;
     #[cfg(target_os = "macos")]
     #[test]
-    fn drawable_surface_is_gui_only() {
+    fn desktop_services_are_gui_only() {
         for gui in [false, true] {
             let policy = profile(&[], &[], &[], &[], gui, None);
             assert_eq!(policy.contains("\"IOGPUSurfaceMTL\""), gui);
             assert_eq!(policy.contains("\"com.apple.dock.server\""), gui);
+            assert_eq!(policy.contains("\"com.apple.cfprefsd.agent\""), gui);
+            assert_eq!(policy.contains("\"com.apple.HIToolbox\""), gui);
+            assert_eq!(
+                policy.contains("(local-name \"com.apple.tsm.portname\")"),
+                gui
+            );
+            assert!(!policy.contains("(global-name \"com.apple.tsm.portname\")"));
             assert!(policy.contains("(deny network*)"));
             assert!(!policy.contains("(allow network-"));
             assert!(!policy.contains("IOHIDParamUserClient"));
