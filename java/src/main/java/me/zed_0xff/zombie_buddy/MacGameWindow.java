@@ -33,6 +33,16 @@ final class MacGameWindow {
         return JNI.invokePPPP(receiver, sel_registerName(selector), arg, SEND);
     }
 
+    private static void observe(long sender, String name, long receiver, String action) {
+        long center = get(objc_getClass("NSNotificationCenter"), "defaultCenter");
+        try (var stack = MemoryStack.stackPush()) {
+            long notification = get(objc_getClass("NSString"), "stringWithUTF8String:",
+                    MemoryUtil.memAddress(stack.UTF8(name)));
+            JNI.invokePPPPPPV(center, sel_registerName("addObserver:selector:name:object:"),
+                    receiver, sel_registerName(action), notification, sender, SEND);
+        }
+    }
+
     static void install() {
         long display = Display.getWindow();
         if (display == 0) return;
@@ -40,10 +50,18 @@ final class MacGameWindow {
         if (previous != null && previous.address() != PREEDIT.address())
             GLFW.glfwSetPreeditCallback(display, previous);
 
+        installCocoa(display);
+    }
+
+    static void installCocoa(long display) {
         if (SEND == 0) return;
         long window = GLFWNativeCocoa.glfwGetCocoaWindow(display);
         if (window == 0) return;
         long app = get(objc_getClass("NSApplication"), "sharedApplication");
+        // A minimized fullscreen window can leave the app active. Give the Dock
+        // an unhide action that also restores GLFW's window and keyboard focus.
+        observe(window, "NSWindowDidMiniaturizeNotification", app, "hide:");
+        observe(app, "NSApplicationDidUnhideNotification", window, "deminiaturize:");
         // The headless JVM doesn't apply -Xdock:icon. Use the installed game's own image.
         var icon = Path.of("..", "Resources", "Project Zomboid.icns").toAbsolutePath().normalize();
         try (var stack = MemoryStack.stackPush()) {

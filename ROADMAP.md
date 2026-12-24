@@ -1,5 +1,15 @@
 # Verification and remaining work
 
+## Saved mod icon paths · 2026-12-17
+
+macOS 26.5.2 (25F84), arm64 Apple M4 Pro GPU, Project Zomboid 42.23.0 bda9fe80f6, bundled Zulu 25.0.5.1+2-LTS. Two isolated packaged render sessions reached 90 frames and exited normally. A disposable mod used four local PNGs from Legendary Fannypack, Legendary Duffelbag and Guns of Marz (G36 and MP5 magazine). The second JVM loaded the first JVM’s absolute texture names after the workspace changed and the fixture moved from zg-item-112 to zg-item-68. All four lookups returned the same textures as current media keys. Vanilla Lua require and sysctl warnings remained. Java 203 and Python 110 tests passed. No actual saves, inventory UI, Windows or Linux gameplay tested.
+
+## Fullscreen input and Dock restore · 2026-12-17
+
+macOS 26.5.2 (25F84), arm64, Apple M4 Pro GPU, Project Zomboid 42.23.0 libraries and bundled Zulu 25.0.5.1+2-LTS. A temporary sandboxed fullscreen GLFW fixture used the game window hooks. With the user preferences agent and per-process Text Services Manager registration, the configured input-source shortcut (F13) produced 가, rk, 가 on identical keystrokes. Removing the registration produced 가 three times. Earlier direct input-source selection sometimes changed the reported source without changing typed characters. One diagnostic helper exited before the window was ready and was rerun after startup.
+
+Minimizing previously left the app active with an invisible window. Pressing the actual Dock app icon via Accessibility after the change restored visibility, active state and keyboard focus. All 201 Java unit tests, the GUI policy test and 13 probe checks passed. Physical Caps Lock and right Command, a real in-game search field, Windows and Linux desktop input and restore remain unverified. No game saves used.
+
 ## NaturalDrive and Viewpoint save and resume · 2026-12-16
 
 Windows 10 19045.4780 x86_64, RTX 3070, Project Zomboid 42.23.0, bundled Zulu 25.0.5.1+2-LTS. An offline fixture activated NaturalDrive 42 0.9.36 (5691dca9…72e3ea) and Viewpoint 0.1.7.2 (5094c574…82c485) through the in-game selector with one-time approval. A new sandbox world ran for 773 frames and 100 ticks. After saving and returning to the menu, Continue restored the same world, player and marked pencil for another 689 frames and 100 ticks. Both starts reported Java road coverage and matching building events. Exit code was 0. Neither the reported crash nor the Viewpoint_Build.lua line 241 error reproduced.
